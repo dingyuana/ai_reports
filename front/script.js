@@ -121,6 +121,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const dirLoadingEl = document.getElementById('dir-loading');
     const uploadBtn = document.getElementById('upload-btn');
     const fileInput = document.getElementById('file-input');
+    const uploadDirBtn = document.getElementById('upload-dir-btn');
+    const dirInput = document.getElementById('dir-input');
     
     // 中间面板元素
     const criteriaFormEl = document.getElementById('criteria-form');
@@ -480,6 +482,58 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     
     /**
+     * 处理文件夹上传（整个目录作为一个待批阅目录，保留内部结构）
+     */
+    async function handleDirectoryUpload() {
+        const files = dirInput.files;
+        if (!files || files.length === 0) return;
+
+        const supportedExts = new Set(['.pdf', '.doc', '.docx', '.zip', '.7z', '.rar']);
+        const unsupported = [];
+        for (const file of files) {
+            const ext = '.' + (file.name.split('.').pop() || '').toLowerCase();
+            if (!supportedExts.has(ext)) unsupported.push(file.webkitRelativePath || file.name);
+        }
+        if (unsupported.length > 0) {
+            const shown = unsupported.slice(0, 5).join('、');
+            const more = unsupported.length > 5 ? ` 等 ${unsupported.length} 个文件` : '';
+            showToast(`文件夹含不支持的文件（仅支持 pdf/doc/docx/zip/7z/rar）：${shown}${more}`, 'error');
+            dirInput.value = '';
+            return;
+        }
+
+        uploadDirBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 上传中...';
+        uploadDirBtn.disabled = true;
+
+        const formData = new FormData();
+        for (const file of files) {
+            formData.append('files', file);
+            formData.append('rel_paths', file.webkitRelativePath || file.name);
+        }
+
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/upload`, {
+                method: 'POST',
+                body: formData,
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.detail || '上传失败');
+            }
+
+            await fetchAndRenderStudentReports();
+            showToast(`文件夹上传成功（${files.length} 个文件）`, 'success');
+        } catch (error) {
+            showToast('上传失败: ' + error.message, 'error');
+        } finally {
+            uploadDirBtn.innerHTML = '<i class="fas fa-folder-open"></i> 上传文件夹';
+            uploadDirBtn.disabled = false;
+            dirInput.value = '';
+        }
+    }
+    
+    /**
      * 提交批阅任务
      */
     async function submitGrading() {
@@ -770,6 +824,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- 独立事件监听 ---
     uploadBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', handleFileUpload);
+    uploadDirBtn.addEventListener('click', () => dirInput.click());
+    dirInput.addEventListener('change', handleDirectoryUpload);
     criteriaFormEl.addEventListener('submit', handleCriteriaSubmit);
     document.getElementById('reset-criteria-btn').addEventListener('click', handleCriteriaReset);
     document.getElementById('save-config-btn').addEventListener('click', handleSaveConfig);

@@ -1,5 +1,5 @@
 # FastAPI应用初始化文件
-from fastapi import FastAPI, HTTPException, Depends, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Depends, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -472,6 +472,7 @@ def scan_report_files(directory: str):
 async def upload_zip_file(
     request: Request,
     files: List[UploadFile] = File(...),
+    rel_paths: Optional[List[str]] = Form(None),
     current_user: Dict[str, Any] = Depends(get_regular_user),
 ):
     """接收多个文件并上传到student_reports目录（仅普通用户）。
@@ -479,6 +480,7 @@ async def upload_zip_file(
     支持：
       - 散文件：.pdf / .doc / .docx，每个文件归入以文件名命名的独立目录
       - 压缩包：.zip / .7z / .rar，每个压缩包解压到以文件名命名的独立目录
+      - 文件夹上传：前端传 rel_paths（每个文件相对路径），所有文件合并到以文件夹名命名的目录并保留内部结构
     """
     if not files:
         raise HTTPException(status_code=400, detail="未接收到任何文件")
@@ -487,40 +489,49 @@ async def upload_zip_file(
     base_path = os.path.join("student_reports", str(user_id))
     os.makedirs(base_path, exist_ok=True)
 
+    is_dir_upload = bool(rel_paths) and len(rel_paths) == len(files)
+    if is_dir_upload:
+        first_rel = (rel_paths[0] or "").replace("\\", "/")
+        dir_name = first_rel.split("/")[0] or "unnamed"
+
     results = []
     total_file_count = 0
 
-    for file in files:
+    for i, file in enumerate(files):
         original_filename = file.filename or ""
         if not original_filename:
             await file.close()
             continue
 
-        # 获取安全的基础目录名
-        base_name = os.path.splitext(os.path.basename(original_filename))[0]
         ext = os.path.splitext(original_filename)[1].lower()
 
-        # 目标目录：每个上传文件一个独立目录（保持"按目录批阅"语义）
-        dir_name = base_name or "unnamed"
+        if is_dir_upload:
+            rel = (rel_paths[i] or "").replace("\\", "/")
+            rel_parts = [p for p in rel.split("/") if p]
+            dir_name = rel_parts[0] if rel_parts else "unnamed"
+            sub_dir = os.path.join(*rel_parts[1:-1]) if len(rel_parts) > 2 else ""
+            dest_name = rel_parts[-1] if rel_parts else original_filename
+        else:
+            dir_name = os.path.splitext(os.path.basename(original_filename))[0] or "unnamed"
+            sub_dir = ""
+            dest_name = os.path.basename(original_filename)
+
         extract_path = os.path.join(base_path, dir_name)
+        file_target_dir = os.path.join(extract_path, sub_dir) if sub_dir else extract_path
 
         try:
-            # 保存上传文件到临时位置
             with NamedTemporaryFile(suffix=ext or ".bin", prefix="upload_", delete=False) as temp_file_handle:
                 shutil.copyfileobj(file.file, temp_file_handle)
                 temp_path = temp_file_handle.name
 
             try:
                 if ext in UPLOAD_ARCHIVE_EXTENSIONS:
-                    # 压缩包 → 解压到独立目录
-                    os.makedirs(extract_path, exist_ok=True)
-                    file_count = _extract_archive(temp_path, extract_path)
+                    os.makedirs(file_target_dir, exist_ok=True)
+                    file_count = _extract_archive(temp_path, file_target_dir)
                     message = f"文件 '{original_filename}' 已上传并解压到 '{dir_name}' 目录 ({file_count} 个文件)"
                 elif ext in UPLOAD_FILE_EXTENSIONS:
-                    # 散文件 → 归入以文件名命名的独立目录，便于按目录批阅
-                    os.makedirs(extract_path, exist_ok=True)
-                    dest_file = os.path.join(extract_path, os.path.basename(original_filename))
-                    shutil.move(temp_path, dest_file)
+                    os.makedirs(file_target_dir, exist_ok=True)
+                    shutil.move(temp_path, os.path.join(file_target_dir, dest_name))
                     file_count = 1
                     message = f"文件 '{original_filename}' 已上传到 '{dir_name}' 目录"
                 else:
@@ -533,12 +544,10 @@ async def upload_zip_file(
                 results.append({"filename": original_filename, "message": message})
                 logger.info(f"用户 {current_user['username']} 上传了文件: {original_filename}")
             finally:
-                # 清理临时文件（散文件已 move，无需再删）
                 if os.path.exists(temp_path):
                     os.unlink(temp_path)
 
         except HTTPException:
-            # 清理可能已创建的目录
             shutil.rmtree(extract_path, ignore_errors=True)
             await file.close()
             raise
