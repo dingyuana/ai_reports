@@ -1,10 +1,10 @@
 # Web framework
-fastapi==0.104.1
+fastapi==0.141.1
 uvicorn[standard]==0.24.0
-python-multipart==0.0.6
+python-multipart==0.0.32
 
 # CORS middleware
-starlette==0.27.0
+starlette==1.6.0
 
 # Document processing
 PyPDF2==3.0.1
@@ -31,7 +31,7 @@ openai>=1.0.0
 structlog==23.2.0
 
 # Validation
-pydantic==2.5.0
+pydantic==2.13.5
 
 # File handling
 aiofiles==23.2.1
@@ -56,4 +56,4 @@ matplotlib==3.8.2
 pillow==10.1.0
 
 # Additional utilities
-typing-extensions==4.8.0
+typing-extensions==4.16.0
