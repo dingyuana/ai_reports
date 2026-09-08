@@ -164,7 +164,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 检查是否已登录
     const token = localStorage.getItem('access_token');
-    if (token) {
+    const userInfo = localStorage.getItem('user_info');
+    if (token && userInfo) {
         // 验证token是否有效
         fetch(`${API_BASE_URL}/api/auth/me`, {
             headers: {
@@ -173,8 +174,13 @@ document.addEventListener('DOMContentLoaded', () => {
         })
         .then(response => {
             if (response.ok) {
-                // token有效，跳转到主页面
-                window.location.href = '/index.html';
+                // token有效，根据用户角色跳转到不同页面
+                const user = JSON.parse(userInfo);
+                if (user.role === 'admin' || user.role === 'super_admin') {
+                    window.location.href = '/admin_dashboard.html';
+                } else {
+                    window.location.href = '/index.html';
+                }
             } else {
                 // token无效，清除
                 localStorage.removeItem('access_token');

@@ -1,0 +1,59 @@
+# 使用官方Python镜像，但快速配置国内源
+FROM python:3.12-slim
+
+# 设置国内 Debian 源（仅当使用官方镜像时）
+RUN if [ -f /etc/apt/sources.list ]; then \
+    sed -i 's|http://deb.debian.org|http://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list && \
+    sed -i 's|http://security.debian.org|http://mirrors.tuna.tsinghua.edu.cn/debian-security|g' /etc/apt/sources.list; \
+    else \
+    echo "deb http://mirrors.tuna.tsinghua.edu.cn/debian/ bookworm main contrib non-free" > /etc/apt/sources.list && \
+    echo "deb http://mirrors.tuna.tsinghua.edu.cn/debian/ bookworm-updates main contrib non-free" >> /etc/apt/sources.list && \
+    echo "deb http://mirrors.tuna.tsinghua.edu.cn/debian-security bookworm-security main contrib non-free" >> /etc/apt/sources.list; \
+    fi
+
+# 安装依赖工具（分离安装以更好利用缓存）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc g++ \
+    libssl-dev libffi-dev \
+    cargo \
+    poppler-utils \
+    libreoffice \
+    fonts-wqy-microhei fonts-wqy-zenhei \
+ && rm -rf /var/lib/apt/lists/*
+
+# 设置工作目录
+WORKDIR /app
+
+# 创建临时目录（后续用 tmpfs 覆盖）
+RUN mkdir -p /app/tmp
+
+# 创建pip配置文件以确保使用国内源
+RUN mkdir -p /root/.pip && \
+    echo "[global]" > /root/.pip/pip.conf && \
+    echo "index-url = https://pypi.tuna.tsinghua.edu.cn/simple" >> /root/.pip/pip.conf && \
+    echo "trusted-host = pypi.tuna.tsinghua.edu.cn" >> /root/.pip/pip.conf && \
+    echo "timeout = 120" >> /root/.pip/pip.conf
+
+# 复制依赖文件
+COPY requirements-linux.txt requirements.txt ./
+
+# 升级pip并安装依赖（使用全局pip配置）
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements-linux.txt
+
+# 复制应用代码
+COPY . .
+
+# 设置环境变量（让程序能直接找到临时目录）
+ENV TMP_DIR=/app/tmp
+ENV PORT=8000
+
+# 暴露端口
+EXPOSE 8000
+
+# 以非 root 用户运行，提高安全性
+RUN useradd -m appuser && chown -R appuser /app
+USER appuser
+
+# 启动应用
+CMD ["python", "-c", "from api_server import app; import uvicorn; import os; port = int(os.getenv('PORT', 8000)); uvicorn.run(app, host='0.0.0.0', port=port)"]

@@ -1,15 +1,39 @@
 version: "3.9"
 
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: ai_report_redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - ai_report_redis_data:/data
+    networks:
+      - grading-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: ai_report_app
+    depends_on:
+      redis:
+        condition: service_started
     ports:
       - "8000:8000"
     env_file:
       - .env
     environment:
       - PORT=8000
+      - DATABASE_URL=sqlite:////app/database/users.db
+      - REDIS_URL=redis://redis:6379
       - REPORTS_DIR=/app/student_reports
       - OUTPUT_DIR=/app/graded_reports
       - TEMP_DIR=/app/tmp
@@ -20,8 +44,9 @@ services:
       - ai_report_output_data:/app/output_data
       - ai_report_app_logs:/app/logs
       - ai_report_nginx_logs:/app/nginx_logs
+      - ai_report_database_data:/app/database
     tmpfs:
-      - /app/tmp:size=512m   # 临时缓存目录，用内存挂载，容器停止后自动清空
+      - /app/tmp:size=512m,uid=1000,gid=1000   # 临时缓存目录，用内存挂载，容器停止后自动清空，设置为appuser权限
     networks:
       - grading-network
     restart: unless-stopped
@@ -32,6 +57,8 @@ volumes:
   ai_report_output_data:
   ai_report_app_logs:
   ai_report_nginx_logs:
+  ai_report_database_data:
+  ai_report_redis_data:
 
 networks:
   grading-network:

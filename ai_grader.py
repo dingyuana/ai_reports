@@ -34,40 +34,49 @@ class AIGrader:
 
     def __init__(self, api_config: Dict[str, str]):
         self.api_key = api_config["api_key"]
-        self.model = api_config.get("model", "doubao-seed-1-6-lite-251015")
-        self.api_endpoint = api_config.get("api_endpoint", "https://ark.cn-beijing.volces.com/api/v3")
-        self.timeout = api_config.get("timeout", 30)
+        self.model = api_config.get("model", "GLM-4-Flash-250414")
+        self.api_endpoint = api_config.get("api_endpoint", "https://open.bigmodel.cn/api/paas/v4")
+        self.timeout = api_config.get("timeout", 120)
         self.temperature = api_config.get("temperature", 0.7)
+        self.provider = api_config.get("provider", "zhipu")
 
     def grade_report(self, report_text: str, criteria: str) -> Dict[str, Any]:
         """调用AI接口批阅报告"""
         try:
-            # 使用豆包模型，通过 requests 直接调用
             url = f"{self.api_endpoint}/chat/completions"
+            
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}"
             }
+            
+            system_prompt = f"你是一个专业的教师，需要根据以下标准批阅学生实验报告：\n{criteria}\n\n请给出详细的评语和最终分数（格式：XX分）。"
+            
             payload = {
                 "model": self.model,
                 "messages": [
                     {
                         "role": "system",
-                        "content": f"你是一个专业的教师，需要根据以下标准批阅学生实验报告：{criteria}"
+                        "content": system_prompt
                     },
                     {
                         "role": "user",
                         "content": f"请批阅这份实验报告：\n{report_text}"
                     }
                 ],
-                "temperature": self.temperature
+                "temperature": self.temperature,
+                "max_tokens": 4096
             }
             
             response = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
             response.raise_for_status()
             
             result = response.json()
-            comments = result["choices"][0]["message"]["content"]
+            
+            if "choices" in result and len(result["choices"]) > 0:
+                comments = result["choices"][0]["message"]["content"]
+            else:
+                raise ValueError(f"API返回格式异常: {result}")
 
             score = self._extract_score(comments)
 

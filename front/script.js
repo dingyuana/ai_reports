@@ -13,7 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 显示用户信息
     const userInfoEl = document.getElementById('user-info');
     const usernameEl = userInfoEl.querySelector('.username');
-    const roleBadgeEl = userInfoEl.querySelector('.role-badge');
+    const roleTagEl = userInfoEl.querySelector('.role-tag');
     const logoutBtn = document.getElementById('logout-btn');
     
     usernameEl.textContent = userInfo.username || '未知用户';
@@ -24,32 +24,38 @@ document.addEventListener('DOMContentLoaded', () => {
         'admin': '管理员',
         'super_admin': '超级管理员'
     };
-    roleBadgeEl.textContent = roleMap[userInfo.role] || '用户';
-    roleBadgeEl.className = `role-badge ${userInfo.role}`;
+    roleTagEl.textContent = roleMap[userInfo.role] || '用户';
     
     // 根据角色控制界面显示
     if (userInfo.role === 'admin' || userInfo.role === 'super_admin') {
         // 管理员角色：隐藏系统功能，显示管理入口
-        document.getElementById('student-reports-panel').style.display = 'none';
-        document.getElementById('graded-reports-panel').style.display = 'none';
-        document.getElementById('criteria-panel').style.display = 'none';
-        document.querySelector('.bottom-control-panel').style.display = 'none';
+        document.querySelector('.panel-left').style.display = 'none';
+        document.querySelector('.panel-center').style.display = 'none';
+        document.querySelector('.panel-right').style.display = 'none';
+        document.querySelector('.control-bar').style.display = 'none';
         
         // 添加管理入口
-        const mainGrid = document.querySelector('.main-grid');
-        mainGrid.innerHTML = `
-            <div class="panel admin-panel">
+        const mainContent = document.querySelector('.main-content');
+        mainContent.innerHTML = `
+            <div class="panel admin-panel" style="grid-column: span 3;">
                 <div class="panel-header">
-                    <h2>管理功能</h2>
+                    <div class="panel-title">
+                        <i class="fas fa-users"></i>
+                        <h2>管理功能</h2>
+                    </div>
                 </div>
-                <div class="admin-menu">
-                    <a href="/admin_users.html" class="admin-menu-item">
-                        <span class="icon">👥</span>
-                        <span>用户管理</span>
+                <div class="admin-menu" style="flex: 1; display: flex; flex-direction: column; padding: 1rem; gap: 0.5rem;">
+                    <a href="/admin_users.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
+                        <span class="icon" style="font-size: 1.5rem;">👥</span>
+                        <span style="font-size: 1rem; font-weight: 500;">用户管理</span>
                     </a>
-                    <a href="/admin_logs.html" class="admin-menu-item">
-                        <span class="icon">📋</span>
-                        <span>日志管理</span>
+                    <a href="/admin_dashboard.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
+                        <span class="icon" style="font-size: 1.5rem;">📊</span>
+                        <span style="font-size: 1rem; font-weight: 500;">数据统计</span>
+                    </a>
+                    <a href="/admin_logs.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
+                        <span class="icon" style="font-size: 1.5rem;">📋</span>
+                        <span style="font-size: 1rem; font-weight: 500;">日志管理</span>
                     </a>
                 </div>
             </div>
@@ -82,13 +88,37 @@ document.addEventListener('DOMContentLoaded', () => {
         return response;
     }
 
+    // Toast通知函数
+    function showToast(message, type = 'success') {
+        const toastContainer = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        toast.className = `toast ${type}`;
+        
+        const iconMap = {
+            'success': 'fas fa-check-circle',
+            'error': 'fas fa-exclamation-circle',
+            'warning': 'fas fa-exclamation-triangle',
+            'info': 'fas fa-info-circle'
+        };
+        
+        toast.innerHTML = `
+            <i class="${iconMap[type]}"></i>
+            <span class="toast-message">${message}</span>
+        `;
+        
+        toastContainer.appendChild(toast);
+        
+        setTimeout(() => {
+            toast.remove();
+        }, 4000);
+    }
+
     let selectedDirectory = null;
     let gradingAbortController = null;
 
     // 左侧面板元素
-    const studentReportsPanel = document.getElementById('student-reports-panel');
-    const dirLoadingEl = document.getElementById('dir-loading');
     const directoryListEl = document.getElementById('directory-list');
+    const dirLoadingEl = document.getElementById('dir-loading');
     const uploadBtn = document.getElementById('upload-btn');
     const fileInput = document.getElementById('file-input');
     
@@ -113,6 +143,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const resultsTitleEl = document.getElementById('results-title');
     const reportListEl = document.getElementById('report-list');
     const reportLoadingEl = document.getElementById('report-loading');
+    const gradingProgress = document.getElementById('grading-progress');
+    const progressFill = gradingProgress.querySelector('.progress-fill');
+    const progressText = gradingProgress.querySelector('.progress-text');
 
     /**
      * 通用函数：创建文件/目录树
@@ -120,7 +153,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function createTreeView(items, container, isStudentReports) {
         container.innerHTML = '';
         if (items.length === 0) {
-            container.innerHTML = '<p style="padding: 1rem; text-align: center; color: #888;">未找到任何项目。</p>';
+            container.innerHTML = '<p style="padding: 1rem; text-align: center; color: #64748b;">未找到任何项目。</p>';
             return;
         }
 
@@ -129,19 +162,25 @@ document.addEventListener('DOMContentLoaded', () => {
         items.forEach(item => {
             const itemLi = document.createElement('li');
             itemLi.className = 'tree-item is-directory';
-            itemLi.dataset.directoryName = item.name; // 将目录名存储在li元素上
+            itemLi.dataset.directoryName = item.name;
 
             const itemRow = document.createElement('div');
             itemRow.className = 'tree-row';
             const fileCount = item.files ? item.files.length : 0;
             
             const downloadButtonHtml = !isStudentReports
-                ? `<button class="button small-button download-btn" data-download-dir="${item.name}">下载</button>`
+                ? `<button class="btn btn-secondary btn-sm download-btn" data-download-dir="${item.name}">
+                    <i class="fas fa-download"></i>
+                    下载
+                   </button>`
                 : '';
             
-            const deleteButtonHtml = `<button class="button small-button delete-btn" 
+            const deleteButtonHtml = `<button class="btn btn-outline btn-sm delete-btn" 
                 data-delete-dir="${item.name}" 
-                data-delete-type="${isStudentReports ? 'student' : 'graded'}">删除</button>`;
+                data-delete-type="${isStudentReports ? 'student' : 'graded'}">
+                <i class="fas fa-trash"></i>
+                删除
+                </button>`;
 
             itemRow.innerHTML = `
                 <span class="caret"></span>
@@ -175,7 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 const emptyLi = document.createElement('li');
                 emptyLi.className = 'tree-item is-empty';
-                emptyLi.innerHTML = `<div class="tree-row" style="cursor: default; color: #aaa;">此目录为空</div>`;
+                emptyLi.innerHTML = `<div class="tree-row" style="cursor: default; color: #64748b;">此目录为空</div>`;
                 fileUl.appendChild(emptyLi);
             }
             
@@ -199,7 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
             createTreeView(directories, directoryListEl, true);
         } catch (error) {
             console.error('获取待批阅报告失败:', error);
-            directoryListEl.innerHTML = `<p class="error">无法加载目录列表。</p>`;
+            directoryListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #ef4444;">无法加载目录列表。</p>`;
         } finally {
             dirLoadingEl.classList.add('hidden');
         }
@@ -218,7 +257,7 @@ document.addEventListener('DOMContentLoaded', () => {
             createTreeView(directories, gradedListEl, false);
         } catch (error) {
             console.error('获取已批阅报告失败:', error);
-            gradedListEl.innerHTML = `<p class="error">无法加载目录列表。</p>`;
+            gradedListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #ef4444;">无法加载目录列表。</p>`;
         } finally {
             gradedLoadingEl.classList.add('hidden');
         }
@@ -260,9 +299,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
             criteriaStatusEl.textContent = data.message;
             criteriaStatusEl.classList.add('success');
+            showToast('评分标准保存成功', 'success');
         } catch (error) {
             criteriaStatusEl.textContent = error.message;
             criteriaStatusEl.classList.add('error');
+            showToast('保存失败: ' + error.message, 'error');
         } finally {
             setTimeout(() => {
                 criteriaStatusEl.textContent = '';
@@ -295,10 +336,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (getResponse.ok) {
                 const getData = await getResponse.json();
                 criteriaInputEl.value = getData.criteria;
+                criteriaPreviewContentEl.innerHTML = marked.parse(getData.criteria);
             }
+            showToast('已恢复默认评分标准', 'success');
         } catch (error) {
             criteriaStatusEl.textContent = error.message;
             criteriaStatusEl.classList.add('error');
+            showToast('恢复失败: ' + error.message, 'error');
         } finally {
             setTimeout(() => {
                 criteriaStatusEl.textContent = '';
@@ -314,6 +358,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const criteria = criteriaInputEl.value;
         const minScore = document.getElementById('min-score').value;
         const maxScore = document.getElementById('max-score').value;
+
+        if (parseInt(minScore) >= parseInt(maxScore)) {
+            showToast('最低分必须小于最高分', 'warning');
+            return;
+        }
 
         criteriaStatusEl.textContent = '保存配置中...';
         criteriaStatusEl.className = 'status-message';
@@ -332,9 +381,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
             criteriaStatusEl.textContent = data.message;
             criteriaStatusEl.classList.add('success');
+            showToast('配置保存成功', 'success');
         } catch (error) {
             criteriaStatusEl.textContent = error.message;
             criteriaStatusEl.classList.add('error');
+            showToast('保存失败: ' + error.message, 'error');
         } finally {
             setTimeout(() => {
                 criteriaStatusEl.textContent = '';
@@ -362,10 +413,12 @@ document.addEventListener('DOMContentLoaded', () => {
             
             criteriaStatusEl.textContent = '配置加载成功';
             criteriaStatusEl.classList.add('success');
+            showToast('配置加载成功', 'success');
         } catch (error) {
             console.error('加载配置失败:', error);
             criteriaStatusEl.textContent = error.message;
             criteriaStatusEl.classList.add('error');
+            showToast('加载失败: ' + error.message, 'error');
         } finally {
             setTimeout(() => {
                 criteriaStatusEl.textContent = '';
@@ -375,35 +428,52 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /**
-     * 处理文件上传
+     * 处理文件上传（支持多文件：pdf/doc/docx/zip/7z/rar）
      */
     async function handleFileUpload() {
-        const file = fileInput.files[0];
-        if (!file) return;
+        const files = fileInput.files;
+        if (!files || files.length === 0) return;
 
-        const formData = new FormData();
-        formData.append('file', file);
-
-        const originalBtnText = uploadBtn.textContent;
-        uploadBtn.textContent = '上传中...';
+        const originalBtnText = uploadBtn.innerHTML;
+        uploadBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 上传中...';
         uploadBtn.disabled = true;
 
-        try {
-            const response = await apiRequest(`${API_BASE_URL}/api/upload`, {
-                method: 'POST',
-                body: formData,
-            });
+        let successCount = 0;
+        let failCount = 0;
+        const errors = [];
 
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.detail || '上传失败');
+        try {
+            for (const file of files) {
+                const formData = new FormData();
+                formData.append('files', file);
+
+                try {
+                    const response = await apiRequest(`${API_BASE_URL}/api/upload`, {
+                        method: 'POST',
+                        body: formData,
+                    });
+
+                    if (!response.ok) {
+                        const errorData = await response.json();
+                        throw new Error(errorData.detail || '上传失败');
+                    }
+                    successCount++;
+                } catch (error) {
+                    failCount++;
+                    errors.push(`${file.name}: ${error.message}`);
+                }
             }
 
             await fetchAndRenderStudentReports();
-        } catch (error) {
-            alert(`上传出错: ${error.message}`);
+
+            if (successCount > 0) {
+                showToast(`成功上传 ${successCount} 个文件`, 'success');
+            }
+            if (failCount > 0) {
+                showToast(`成功 ${successCount} 个，失败 ${failCount} 个：${errors.join('；')}`, 'error');
+            }
         } finally {
-            uploadBtn.textContent = '上传文件';
+            uploadBtn.innerHTML = '<i class="fas fa-upload"></i> 上传';
             uploadBtn.disabled = false;
             fileInput.value = '';
         }
@@ -414,27 +484,28 @@ document.addEventListener('DOMContentLoaded', () => {
      */
     async function submitGrading() {
         if (!selectedDirectory) {
-            alert("请先在左侧选择一个要批阅的目录。");
+            showToast('请先在左侧选择一个要批阅的目录', 'warning');
+            return;
+        }
+
+        const minScore = document.getElementById('min-score').value;
+        const maxScore = document.getElementById('max-score').value;
+        
+        if (parseInt(minScore) >= parseInt(maxScore)) {
+            showToast('最低分必须小于最高分', 'warning');
             return;
         }
 
         resultsContainerEl.classList.remove('hidden');
-        resultsTitleEl.textContent = `批阅结果: ${selectedDirectory}`;
+        resultsTitleEl.innerHTML = `<i class="fas fa-chart-line"></i> 批阅结果: ${selectedDirectory}`;
         reportListEl.innerHTML = '';
         reportLoadingEl.classList.remove('hidden');
-        
-        // 隐藏之前可能存在的合格报告下载链接
-        const existingQualifiedLink = resultsContainerEl.querySelector('.qualified-csv-link');
-        if (existingQualifiedLink) existingQualifiedLink.remove();
-        
-        submitGradingBtn.textContent = '正在批阅...';
-        submitGradingBtn.disabled = true;
-
-        // 显示批阅提示
-        const gradingProgress = document.getElementById('grading-progress');
         gradingProgress.classList.remove('hidden');
-        gradingProgress.className = 'grading-progress';
-        gradingProgress.textContent = '批阅报告时间较长，请等待本窗口消失后，完成批阅。';
+        progressFill.style.width = '0%';
+        progressText.textContent = '初始化...';
+
+        submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在批阅...';
+        submitGradingBtn.disabled = true;
 
         gradingAbortController = new AbortController();
 
@@ -443,7 +514,9 @@ document.addEventListener('DOMContentLoaded', () => {
             add_markings: addMarkingsCheckbox.checked,
             ai_review: aiReviewCheckbox.checked,
             auto_grading: autoGradingCheckbox.checked,
-            selected_model: document.getElementById('model-select').value
+            selected_model: document.getElementById('model-select').value,
+            min_score: parseInt(minScore),
+            max_score: parseInt(maxScore)
         };
 
         try {
@@ -460,51 +533,44 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const result = await response.json();
             
+            progressFill.style.width = '100%';
+            progressText.textContent = '批阅完成';
+            
             renderReportResults(result.documents);
             
             await fetchAndRenderGradedReports();
             await fetchAndRenderStudentReports();
 
-            // 显示完成提示
-            gradingProgress.className = 'grading-progress completed';
-            gradingProgress.textContent = '批阅完成！';
-            
-            // 批阅完成后不显示下载链接，直接关闭窗口
+            showToast('批阅完成', 'success');
+
             setTimeout(() => {
                 resultsContainerEl.classList.add('hidden');
-                // 清理临时添加的元素
-                const existingQualifiedLink = resultsContainerEl.querySelector('.qualified-csv-link');
-                if (existingQualifiedLink) existingQualifiedLink.remove();
-            }, 3000);
+            }, 5000);
 
         } catch (error) {
             if (error.name === 'AbortError') {
                 console.log('批阅已被中止');
-                gradingProgress.className = 'grading-progress aborted';
-                gradingProgress.textContent = '批阅已中止';
-                reportListEl.innerHTML = `<p class="info">批阅已中止</p>`;
+                progressText.textContent = '批阅已中止';
+                reportListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #f59e0b;">批阅已中止</p>`;
+                showToast('批阅已中止', 'warning');
             } else {
                 console.error('批阅时出错:', error);
-                gradingProgress.className = 'grading-progress aborted';
-                gradingProgress.textContent = '批阅失败';
-                reportListEl.innerHTML = `<p class="error">批阅失败: ${error.message}</p>`;
+                progressText.textContent = '批阅失败';
+                reportListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #ef4444;">批阅失败: ${error.message}</p>`;
+                showToast('批阅失败: ' + error.message, 'error');
             }
         } finally {
             reportLoadingEl.classList.add('hidden');
-            submitGradingBtn.textContent = '开始批阅选定目录';
+            submitGradingBtn.innerHTML = '<i class="fas fa-play"></i> 开始批阅';
             submitGradingBtn.disabled = false;
             
-            // 批阅完成后隐藏进度显示
             setTimeout(() => {
                 gradingProgress.classList.add('hidden');
-                const existingQualifiedLink = resultsContainerEl.querySelector('.qualified-csv-link');
-                if (existingQualifiedLink) existingQualifiedLink.remove();
-            }, 3000);
+            }, 5000);
             
             gradingAbortController = null;
         }
     }
-
 
     /**
      * 渲染报告评估结果
@@ -512,7 +578,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderReportResults(reports) {
         reportListEl.innerHTML = '';
         if (!reports || reports.length === 0) {
-            reportListEl.innerHTML = '<p>目录中没有找到可处理的报告。</p>';
+            reportListEl.innerHTML = '<p style="padding: 1rem; text-align: center; color: #64748b;">目录中没有找到可处理的报告。</p>';
             return;
         }
 
@@ -521,17 +587,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('div');
             card.className = `report-card ${isQualified ? 'qualified' : 'unqualified'}`;
             
-            // 确保正确显示中文字符，防止乱码
             const safeComments = report.comments ? report.comments.replace(/[<>&]/g, (match) => {
                 const escapeMap = {'<': '&lt;', '>': '&gt;', '&': '&amp;'};
                 return escapeMap[match];
             }) : '无';
             
             card.innerHTML = `
-                <h3>
-                    <span>${report.filename}</span>
+                <div class="report-card-header">
+                    <h3>${report.filename}</h3>
                     <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${report.score}分</span>
-                </h3>
+                </div>
                 <div class="details">
                     <p><strong>状态:</strong> ${report.status}</p>
                     <p><strong>文件类型:</strong> ${report.type}</p>
@@ -540,6 +605,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="comments">
                     <strong>AI评语:</strong>
                     <p>${safeComments}</p>
+                </div>
+                <div class="report-card-actions">
+                    <button class="btn btn-outline btn-sm" onclick="window.open('${API_BASE_URL}/graded_reports/${selectedDirectory}/${report.filename}', '_blank')">
+                        <i class="fas fa-eye"></i>
+                        查看
+                    </button>
                 </div>
             `;
             reportListEl.appendChild(card);
@@ -552,7 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function downloadGradedDirectory(directoryName) {
         const button = document.querySelector(`.download-btn[data-download-dir="${directoryName}"]`);
         const originalText = button.innerHTML;
-        button.innerHTML = '打包中...';
+        button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 打包中...';
         button.disabled = true;
 
         try {
@@ -574,10 +645,12 @@ document.addEventListener('DOMContentLoaded', () => {
             window.URL.revokeObjectURL(url);
             document.body.removeChild(a);
 
+            showToast('下载成功', 'success');
+
         } catch (error) {
-            alert(`下载失败: ${error.message}`);
+            showToast('下载失败: ' + error.message, 'error');
         } finally {
-            button.innerHTML = '下载';
+            button.innerHTML = '<i class="fas fa-download"></i> 下载';
             button.disabled = false;
         }
     }
@@ -600,12 +673,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error(errorData.detail || '删除失败');
             }
 
-            // 重新加载待批阅报告列表
             await fetchAndRenderStudentReports();
-            alert(`目录 "${directoryName}" 已成功删除`);
+            showToast(`目录 "${directoryName}" 已删除`, 'success');
         } catch (error) {
             console.error('删除待批阅报告目录失败:', error);
-            alert(`删除失败: ${error.message}`);
+            showToast('删除失败: ' + error.message, 'error');
         }
     }
 
@@ -627,12 +699,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error(errorData.detail || '删除失败');
             }
 
-            // 重新加载已批阅报告列表
             await fetchAndRenderGradedReports();
-            alert(`目录 "${directoryName}" 已成功删除`);
+            showToast(`目录 "${directoryName}" 已删除`, 'success');
         } catch (error) {
             console.error('删除已批阅报告目录失败:', error);
-            alert(`删除失败: ${error.message}`);
+            showToast('删除失败: ' + error.message, 'error');
         }
     }
 
@@ -642,36 +713,32 @@ document.addEventListener('DOMContentLoaded', () => {
         const row = target.closest('.tree-row');
 
         // 关闭结果弹窗
-        if (target.classList.contains('close-results')) {
+        if (target.classList.contains('close-modal')) {
             resultsContainerEl.classList.add('hidden');
         }
 
         // 点击左侧面板中的目录行
-        if (studentReportsPanel.contains(target) && row) {
+        const panelLeft = document.querySelector('.panel-left');
+        if (panelLeft && panelLeft.contains(target) && row) {
             const li = row.parentElement;
             if (li.classList.contains('is-directory')) {
-                // 切换展开/折叠
                 li.classList.toggle('expanded');
                 
-                // 设置选中状态
                 if (selectedDirectory !== li.dataset.directoryName) {
-                     // 移除旧的选中
-                    const currentSelected = studentReportsPanel.querySelector('.tree-item.selected');
+                    const currentSelected = panelLeft.querySelector('.selected');
                     if (currentSelected) {
                         currentSelected.classList.remove('selected');
                     }
-                    // 添加新的选中
                     li.classList.add('selected');
                     selectedDirectory = li.dataset.directoryName;
                 } else {
-                    // 如果再次点击已选中的，则取消选中
                     li.classList.remove('selected');
                     selectedDirectory = null;
                 }
             }
         }
         
-        // 点击右侧面板中的目录行 (仅展开/折叠)
+        // 点击右侧面板中的目录行
         if (gradedListEl.contains(target) && row) {
             const li = row.parentElement;
             if (li.classList.contains('is-directory')) {
@@ -680,21 +747,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // 点击下载按钮
-        if (target.classList.contains('download-btn')) {
-            const dirName = target.dataset.downloadDir;
+        if (target.classList.contains('download-btn') || target.closest('.download-btn')) {
+            const btn = target.classList.contains('download-btn') ? target : target.closest('.download-btn');
+            const dirName = btn.dataset.downloadDir;
             downloadGradedDirectory(dirName);
         }
         
         // 点击删除按钮（待批阅报告）
-        if (target.classList.contains('delete-btn') && target.dataset.deleteType === 'student') {
-            const dirName = target.dataset.deleteDir;
-            deleteReportDirectory(dirName);
-        }
-        
-        // 点击删除按钮（已批阅报告）
-        if (target.classList.contains('delete-btn') && target.dataset.deleteType === 'graded') {
-            const dirName = target.dataset.deleteDir;
-            deleteGradedDirectory(dirName);
+        if (target.classList.contains('delete-btn') || target.closest('.delete-btn')) {
+            const btn = target.classList.contains('delete-btn') ? target : target.closest('.delete-btn');
+            const dirName = btn.dataset.deleteDir;
+            const deleteType = btn.dataset.deleteType;
+            
+            if (deleteType === 'student') {
+                deleteReportDirectory(dirName);
+            } else if (deleteType === 'graded') {
+                deleteGradedDirectory(dirName);
+            }
         }
     });
 
@@ -715,25 +784,283 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- 标签切换功能 ---
     const tabButtons = document.querySelectorAll('.tab-btn');
-    const tabPanes = document.querySelectorAll('.tab-pane');
+    const tabPanels = document.querySelectorAll('.tab-panel');
 
     tabButtons.forEach(button => {
-        button.addEventListener('click', () => {
+        button.addEventListener('click', (e) => {
+            e.preventDefault();
             const tabId = button.getAttribute('data-tab');
             
             tabButtons.forEach(btn => btn.classList.remove('active'));
-            tabPanes.forEach(pane => pane.classList.remove('active'));
+            tabPanels.forEach(panel => panel.classList.remove('active'));
             
             button.classList.add('active');
-            const targetPane = document.getElementById(`${tabId}-tab`);
-            if (targetPane) {
-                targetPane.classList.add('active');
+            const targetPanel = document.getElementById(`${tabId}-tab`);
+            if (targetPanel) {
+                targetPanel.classList.add('active');
             }
         });
+    });
+
+    // --- 批阅标准管理功能 ---
+
+    const criteriaSelectEl = document.getElementById('criteria-select');
+    const manageCriteriaBtn = document.getElementById('manage-criteria-btn');
+    const criteriaManagerModal = document.getElementById('criteria-manager-modal');
+    const criteriaListContainer = document.getElementById('criteria-list-container');
+    const criteriaListEmpty = document.getElementById('criteria-list-empty');
+    const addCriteriaBtn = document.getElementById('add-criteria-btn');
+    const addFirstCriteriaBtn = document.getElementById('add-first-criteria-btn');
+    const saveCriteriaBtn = document.getElementById('save-criteria-btn');
+    const deleteCriteriaBtn = document.getElementById('delete-criteria-btn');
+    const cancelCriteriaBtn = document.getElementById('cancel-criteria-btn');
+    const editorTitle = document.getElementById('editor-title');
+
+    const criteriaEditId = document.getElementById('criteria-edit-id');
+    const criteriaEditName = document.getElementById('criteria-edit-name');
+    const criteriaEditContent = document.getElementById('criteria-edit-content');
+    const criteriaEditMin = document.getElementById('criteria-edit-min');
+    const criteriaEditMax = document.getElementById('criteria-edit-max');
+
+    async function fetchCriteriaList() {
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/criteria/list`);
+            if (!response.ok) throw new Error('获取标准列表失败');
+            const data = await response.json();
+            return data.data || [];
+        } catch (error) {
+            console.error('获取标准列表失败:', error);
+            return [];
+        }
+    }
+
+    async function populateCriteriaSelect() {
+        const criteriaList = await fetchCriteriaList();
+        criteriaSelectEl.innerHTML = '<option value="" data-id="">选择批阅标准...</option>';
+        
+        criteriaList.forEach(criteria => {
+            const option = document.createElement('option');
+            option.value = criteria.name;
+            option.dataset.id = criteria.id;
+            option.textContent = criteria.is_active ? `${criteria.name} (当前)` : criteria.name;
+            if (criteria.is_active) {
+                option.selected = true;
+            }
+            criteriaSelectEl.appendChild(option);
+        });
+    }
+
+    function renderCriteriaList(criteriaList) {
+        if (criteriaList.length === 0) {
+            criteriaListContainer.innerHTML = '';
+            criteriaListEmpty.classList.remove('hidden');
+            return;
+        }
+        
+        criteriaListEmpty.classList.add('hidden');
+        criteriaListContainer.innerHTML = '';
+        
+        criteriaList.forEach(criteria => {
+            const item = document.createElement('div');
+            item.className = `criteria-item ${criteria.is_active ? 'active' : ''}`;
+            item.dataset.id = criteria.id;
+            
+            item.innerHTML = `
+                <div class="criteria-item-header">
+                    <span class="criteria-item-name">${criteria.name}</span>
+                    <span class="criteria-item-status ${criteria.is_active ? '' : 'inactive'}">
+                        ${criteria.is_active ? '当前使用' : '未使用'}
+                    </span>
+                </div>
+                <div class="criteria-item-score">分数范围: ${criteria.min_score} - ${criteria.max_score}</div>
+                <div class="criteria-item-time">更新: ${new Date(criteria.updated_at).toLocaleString()}</div>
+            `;
+            
+            item.addEventListener('click', () => loadCriteriaForEdit(criteria.id));
+            criteriaListContainer.appendChild(item);
+        });
+    }
+
+    async function loadCriteriaForEdit(criteriaId) {
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/criteria/${criteriaId}`);
+            if (!response.ok) throw new Error('获取标准失败');
+            const criteria = await response.json();
+            
+            criteriaEditId.value = criteria.id;
+            criteriaEditName.value = criteria.name;
+            criteriaEditContent.value = criteria.criteria;
+            criteriaEditMin.value = criteria.min_score;
+            criteriaEditMax.value = criteria.max_score;
+            
+            editorTitle.textContent = '编辑标准';
+            deleteCriteriaBtn.classList.remove('hidden');
+            
+            document.querySelectorAll('.criteria-item').forEach(el => {
+                el.classList.remove('active');
+                if (parseInt(el.dataset.id) === criteria.id) {
+                    el.classList.add('active');
+                }
+            });
+        } catch (error) {
+            console.error('加载标准失败:', error);
+            showToast('加载标准失败: ' + error.message, 'error');
+        }
+    }
+
+    function clearCriteriaForm() {
+        criteriaEditId.value = '';
+        criteriaEditName.value = '';
+        criteriaEditContent.value = '';
+        criteriaEditMin.value = 60;
+        criteriaEditMax.value = 95;
+        editorTitle.textContent = '新建标准';
+        deleteCriteriaBtn.classList.add('hidden');
+        document.querySelectorAll('.criteria-item').forEach(el => el.classList.remove('active'));
+    }
+
+    async function handleSaveCriteria() {
+        const name = criteriaEditName.value.trim();
+        const content = criteriaEditContent.value.trim();
+        const minScore = parseInt(criteriaEditMin.value);
+        const maxScore = parseInt(criteriaEditMax.value);
+        
+        if (!name) {
+            showToast('请输入标准名称', 'warning');
+            return;
+        }
+        if (!content) {
+            showToast('请输入标准内容', 'warning');
+            return;
+        }
+        if (minScore >= maxScore) {
+            showToast('最低分必须小于最高分', 'warning');
+            return;
+        }
+
+        const criteriaId = criteriaEditId.value;
+        
+        try {
+            let response;
+            if (criteriaId) {
+                response = await apiRequest(`${API_BASE_URL}/api/criteria/${criteriaId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, criteria: content, min_score: minScore, max_score: maxScore })
+                });
+            } else {
+                response = await apiRequest(`${API_BASE_URL}/api/criteria/save`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, criteria: content, min_score: minScore, max_score: maxScore })
+                });
+            }
+            
+            if (!response.ok) throw new Error('保存失败');
+            
+            const data = await response.json();
+            showToast(data.message, 'success');
+            
+            await refreshCriteriaManager();
+            await populateCriteriaSelect();
+        } catch (error) {
+            console.error('保存标准失败:', error);
+            showToast('保存失败: ' + error.message, 'error');
+        }
+    }
+
+    async function handleDeleteCriteria() {
+        const criteriaId = criteriaEditId.value;
+        if (!criteriaId) return;
+        
+        if (!confirm('确定要删除这个标准吗？此操作不可撤销。')) {
+            return;
+        }
+
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/criteria/${criteriaId}`, {
+                method: 'DELETE'
+            });
+            
+            if (!response.ok) throw new Error('删除失败');
+            
+            const data = await response.json();
+            showToast(data.message, 'success');
+            
+            clearCriteriaForm();
+            await refreshCriteriaManager();
+            await populateCriteriaSelect();
+        } catch (error) {
+            console.error('删除标准失败:', error);
+            showToast('删除失败: ' + error.message, 'error');
+        }
+    }
+
+    async function handleActivateCriteria(criteriaId) {
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/criteria/${criteriaId}/activate`, {
+                method: 'POST'
+            });
+            
+            if (!response.ok) throw new Error('激活失败');
+            
+            const data = await response.json();
+            showToast(data.message, 'success');
+            
+            await refreshCriteriaManager();
+            await populateCriteriaSelect();
+            await fetchAndSetCriteria();
+        } catch (error) {
+            console.error('激活标准失败:', error);
+            showToast('激活失败: ' + error.message, 'error');
+        }
+    }
+
+    async function refreshCriteriaManager() {
+        const criteriaList = await fetchCriteriaList();
+        renderCriteriaList(criteriaList);
+    }
+
+    manageCriteriaBtn.addEventListener('click', async () => {
+        criteriaManagerModal.classList.remove('hidden');
+        await refreshCriteriaManager();
+        clearCriteriaForm();
+    });
+
+    document.querySelector('#criteria-manager-modal .close-modal').addEventListener('click', () => {
+        criteriaManagerModal.classList.add('hidden');
+    });
+
+    addCriteriaBtn.addEventListener('click', () => {
+        clearCriteriaForm();
+        criteriaEditContent.value = criteriaInputEl.value;
+        criteriaEditMin.value = document.getElementById('min-score').value;
+        criteriaEditMax.value = document.getElementById('max-score').value;
+    });
+
+    addFirstCriteriaBtn.addEventListener('click', () => {
+        clearCriteriaForm();
+        criteriaEditContent.value = criteriaInputEl.value;
+        criteriaEditMin.value = document.getElementById('min-score').value;
+        criteriaEditMax.value = document.getElementById('max-score').value;
+    });
+
+    saveCriteriaBtn.addEventListener('click', handleSaveCriteria);
+    deleteCriteriaBtn.addEventListener('click', handleDeleteCriteria);
+    cancelCriteriaBtn.addEventListener('click', clearCriteriaForm);
+
+    criteriaSelectEl.addEventListener('change', async () => {
+        const selectedOption = criteriaSelectEl.options[criteriaSelectEl.selectedIndex];
+        const criteriaId = selectedOption.dataset.id;
+        
+        if (criteriaId) {
+            await handleActivateCriteria(criteriaId);
+        }
     });
 
     // --- 初始加载 ---
     fetchAndRenderStudentReports();
     fetchAndRenderGradedReports();
     fetchAndSetCriteria();
-}); 
+    populateCriteriaSelect();
+});

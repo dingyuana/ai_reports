@@ -189,6 +189,69 @@ body {
     border-color: var(--primary-color);
 }
 
+.criteria-selector {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    margin-left: 1rem;
+}
+
+.criteria-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.criteria-label i {
+    color: var(--accent-color);
+}
+
+.criteria-dropdown {
+    padding: 0.5rem 1rem;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    cursor: pointer;
+    min-width: 160px;
+    transition: all var(--transition-normal);
+}
+
+.criteria-dropdown:hover {
+    border-color: var(--accent-color);
+    box-shadow: var(--shadow-glow);
+}
+
+.criteria-dropdown:focus {
+    outline: none;
+    border-color: var(--accent-color);
+}
+
+.btn-icon {
+    padding: 0.5rem;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-danger {
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    color: white;
+}
+
+.btn-danger:hover {
+    box-shadow: 0 4px 16px rgba(239, 68, 68, 0.4);
+}
+
 .navbar-right {
     display: flex;
     align-items: center;
@@ -843,6 +906,204 @@ body {
     padding: 1.5rem;
     max-height: calc(85vh - 80px);
     overflow-y: auto;
+}
+
+.modal-content.large {
+    max-width: 1200px;
+    max-height: 90vh;
+}
+
+.criteria-manager-layout {
+    display: flex;
+    gap: 1.5rem;
+    height: 100%;
+}
+
+.criteria-list-panel {
+    flex: 0 0 320px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-color);
+    padding-right: 1.5rem;
+}
+
+.criteria-list-panel .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.criteria-list-panel h3 {
+    font-size: 1rem;
+    color: var(--text-secondary);
+}
+
+.criteria-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.criteria-item {
+    padding: 0.75rem;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.criteria-item:hover {
+    background: rgba(0, 212, 255, 0.08);
+    border-color: var(--primary-color);
+}
+
+.criteria-item.active {
+    background: rgba(0, 212, 255, 0.12);
+    border-color: var(--primary-color);
+    box-shadow: var(--shadow-glow);
+}
+
+.criteria-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.25rem;
+}
+
+.criteria-item-name {
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.criteria-item-status {
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 12px;
+    background: rgba(16, 185, 129, 0.2);
+    color: var(--success-color);
+}
+
+.criteria-item-status.inactive {
+    background: rgba(100, 116, 139, 0.2);
+    color: var(--text-muted);
+}
+
+.criteria-item-score {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.criteria-item-time {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 0.25rem;
+}
+
+.empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    text-align: center;
+}
+
+.empty-state i {
+    font-size: 2.5rem;
+    color: var(--text-muted);
+}
+
+.empty-state p {
+    color: var(--text-secondary);
+}
+
+.criteria-editor-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.criteria-editor-panel .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.criteria-editor-panel h3 {
+    font-size: 1rem;
+    color: var(--text-secondary);
+}
+
+.editor-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+#criteria-edit-form {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+#criteria-edit-form .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+#criteria-edit-form .form-group label {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+#criteria-edit-form .form-group input[type="text"],
+#criteria-edit-form .form-group textarea,
+#criteria-edit-form .form-group input[type="number"] {
+    padding: 0.75rem;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    transition: all var(--transition-fast);
+}
+
+#criteria-edit-form .form-group input[type="text"]:focus,
+#criteria-edit-form .form-group textarea:focus,
+#criteria-edit-form .form-group input[type="number"]:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: var(--shadow-glow);
+}
+
+#criteria-edit-form .form-group textarea {
+    flex: 1;
+    min-height: 200px;
+    resize: vertical;
+}
+
+#criteria-edit-form .form-group.inline {
+    flex-direction: row;
+    gap: 1rem;
+}
+
+#criteria-edit-form .inline-field {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+#criteria-edit-form .inline-field input[type="number"] {
+    max-width: 120px;
 }
 
 /* === 进度条 === */

@@ -3,159 +3,338 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>实验报告自动批阅系统</title>
+    <title>AI实验报告批阅系统</title>
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
+    <!-- 背景动画 -->
+    <div class="background-animation"></div>
+    
     <div class="container">
-        <header>
-            <h1>实验报告自动批阅系统</h1>
-            <div class="header-controls">
-                <div class="model-selection">
-                    <label for="model-select">大模型选择：</label>
-                    <select id="model-select">
-                        <option value="thudm/glm-z1-9b-0414" selected>THUDM/GLM-Z1-9B-0414 (SiliconFlow)</option>
-                        <option value="qwen/qwen3-8b">Qwen/Qwen3-8B (SiliconFlow)</option>
-                        <option value="doubao-seed-1-6-lite-251015">豆包 (Doubao)</option>
-                        <option value="Qwen/QwQ-32B">Qwen/QwQ-32B (SiliconFlow)</option>
+        <!-- 顶部导航栏 -->
+        <nav class="navbar">
+            <div class="navbar-brand">
+                <div class="logo">
+                    <i class="fas fa-brain"></i>
+                    <span>AI批阅系统</span>
+                </div>
+            </div>
+            
+            <div class="navbar-center">
+                <div class="model-selector">
+                    <label class="model-label">
+                        <i class="fas fa-cpu"></i>
+                        <span>模型选择:</span>
+                    </label>
+                    <select id="model-select" class="model-dropdown">
+                        <option value="thudm/glm-z1-9b-0414" selected>
+                            <span class="model-icon">🧠</span>
+                            GLM-Z1-9B
+                        </option>
+                        <option value="GLM-4-Flash">
+                            <span class="model-icon">⚡</span>
+                            GLM-4-Flash
+                        </option>
+                        <option value="qwen/qwen3-8b">
+                            <span class="model-icon">💡</span>
+                            Qwen3-8B
+                        </option>
                     </select>
                 </div>
-                <div class="user-info" id="user-info">
-                    <span class="username"></span>
-                    <span class="role-badge"></span>
-                    <button id="logout-btn" class="button small-button secondary">退出登录</button>
+                <div class="criteria-selector">
+                    <label class="criteria-label">
+                        <i class="fas fa-list-checks"></i>
+                        <span>标准选择:</span>
+                    </label>
+                    <select id="criteria-select" class="criteria-dropdown">
+                        <option value="" data-id="">选择批阅标准...</option>
+                    </select>
+                    <button id="manage-criteria-btn" class="btn btn-icon btn-sm">
+                        <i class="fas fa-gear"></i>
+                    </button>
                 </div>
             </div>
-        </header>
+            
+            <div class="navbar-right">
+                <div class="user-profile" id="user-info">
+                    <div class="user-avatar">
+                        <i class="fas fa-user"></i>
+                    </div>
+                    <div class="user-details">
+                        <span class="username"></span>
+                        <span class="role-tag"></span>
+                    </div>
+                    <button id="logout-btn" class="btn btn-secondary btn-sm">
+                        <i class="fas fa-sign-out-alt"></i>
+                    </button>
+                </div>
+            </div>
+        </nav>
 
-        <main class="main-grid">
+        <!-- 主内容区 -->
+        <main class="main-content">
             <!-- 左侧面板: 待批阅报告 -->
-            <div id="student-reports-panel" class="panel">
+            <section class="panel panel-left">
                 <div class="panel-header">
-                    <h2>待批阅报告</h2>
-                    <button id="upload-btn" class="button small-button">上传文件</button>
-                    <input type="file" id="file-input" accept=".zip" hidden>
+                    <div class="panel-title">
+                        <i class="fas fa-file-upload"></i>
+                        <h2>待批阅报告</h2>
+                    </div>
+                    <button id="upload-btn" class="btn btn-primary btn-sm upload-btn">
+                        <i class="fas fa-upload"></i>
+                        上传
+                    </button>
+                    <input type="file" id="file-input" accept=".pdf,.doc,.docx,.zip,.7z,.rar" multiple hidden>
                 </div>
-                <div id="directory-list" class="directory-list">
-                    <!-- 待批阅报告树将由JS动态加载 -->
+                <div id="directory-list" class="directory-tree">
+                    <!-- 目录树将由JS动态加载 -->
                 </div>
-                <p id="dir-loading" class="loading-message hidden">目录加载中...</p>
-            </div>
+                <div id="dir-loading" class="loading-indicator hidden">
+                    <div class="spinner"></div>
+                    <span>加载中...</span>
+                </div>
+            </section>
 
             <!-- 中间面板: 批阅要求 -->
-            <div id="criteria-panel" class="panel">
+            <section class="panel panel-center">
                 <div class="panel-header">
-                    <h2>批阅要求</h2>
+                    <div class="panel-title">
+                        <i class="fas fa-list-checks"></i>
+                        <h2>批阅标准</h2>
+                    </div>
                 </div>
-                <form id="criteria-form">
-                    <div class="criteria-container">
-                        <div class="tab-container">
-                            <div class="tab-buttons">
-                                <button class="tab-btn" data-tab="editor">原文</button>
-                                <button class="tab-btn active" data-tab="preview">预览</button>
+                <form id="criteria-form" class="criteria-form">
+                    <div class="tabs-container">
+                        <div class="tabs-header">
+                            <button class="tab-btn" data-tab="editor">
+                                <i class="fas fa-edit"></i>
+                                编辑
+                            </button>
+                            <button class="tab-btn active" data-tab="preview">
+                                <i class="fas fa-eye"></i>
+                                预览
+                            </button>
+                        </div>
+                        <div class="tabs-content">
+                            <div id="editor-tab" class="tab-panel">
+                                <textarea id="criteria-input" name="criteria" placeholder="在此输入评分标准（支持Markdown）..."></textarea>
                             </div>
-                            <div class="tab-content">
-                                <div id="editor-tab" class="tab-pane">
-                                    <textarea id="criteria-input" name="criteria" rows="15" placeholder="在此处输入评分标准（支持Markdown语法）..."></textarea>
-                                </div>
-                                <div id="preview-tab" class="tab-pane active">
-                                    <div class="preview-header">
-                                        <span>预览</span>
-                                    </div>
+                            <div id="preview-tab" class="tab-panel active">
+                                <div class="preview-wrapper">
                                     <div id="criteria-preview-content" class="preview-content"></div>
                                 </div>
                             </div>
                         </div>
                     </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="fas fa-save"></i>
+                            保存标准
+                        </button>
+                        <button type="button" id="reset-criteria-btn" class="btn btn-secondary">
+                            <i class="fas fa-rotate-left"></i>
+                            恢复默认
+                        </button>
+                    </div>
                     <p id="criteria-status" class="status-message"></p>
                 </form>
-            </div>
+            </section>
 
             <!-- 右侧面板: 已批阅报告 -->
-            <div id="graded-reports-panel" class="panel">
+            <section class="panel panel-right">
                 <div class="panel-header">
-                    <h2>已批阅报告</h2>
+                    <div class="panel-title">
+                        <i class="fas fa-file-check"></i>
+                        <h2>已批阅报告</h2>
+                    </div>
                 </div>
-                <div id="graded-list" class="directory-list">
-                    <!-- 已批阅报告树将由JS动态加载 -->
+                <div id="graded-list" class="directory-tree">
+                    <!-- 已批阅报告将由JS动态加载 -->
                 </div>
-                <p id="graded-loading" class="loading-message hidden">目录加载中...</p>
-            </div>
+                <div id="graded-loading" class="loading-indicator hidden">
+                    <div class="spinner"></div>
+                    <span>加载中...</span>
+                </div>
+            </section>
         </main>
 
-        <!-- 底部控制面板 -->
-        <div class="bottom-control-panel">
+        <!-- 底部控制栏 -->
+        <footer class="control-bar">
             <div class="control-section">
-                <h3>分数范围控制</h3>
-                <div class="score-range-container">
-                    <label class="score-label">分数范围:</label>
-                    <input type="number" id="min-score" class="score-input" min="0" max="100" value="60" placeholder="最低分">
-                    <span class="score-separator">-</span>
-                    <input type="number" id="max-score" class="score-input" min="0" max="100" value="95" placeholder="最高分">
+                <div class="control-label">
+                    <i class="fas fa-gauge-high"></i>
+                    <span>分数范围</span>
+                </div>
+                <div class="score-range">
+                    <input type="number" id="min-score" class="score-input" min="0" max="100" value="60">
+                    <span class="score-divider">→</span>
+                    <input type="number" id="max-score" class="score-input" min="0" max="100" value="95">
                 </div>
             </div>
 
             <div class="control-section">
-                <h3>批阅选项</h3>
-                <div class="options-container">
-                    <label class="checkbox-label" title="调用AI模型生成分数">
+                <div class="control-label">
+                    <i class="fas fa-sliders"></i>
+                    <span>批阅选项</span>
+                </div>
+                <div class="options-group">
+                    <label class="checkbox-option">
                         <input type="checkbox" id="option-auto-grading" checked>
+                        <span class="checkmark"></span>
                         <span>自动批分</span>
                     </label>
-                    <label class="checkbox-label" title="在批阅后的PDF上添加对号等标记">
+                    <label class="checkbox-option">
                         <input type="checkbox" id="option-add-markings" checked>
-                        <span>增加对号</span>
+                        <span class="checkmark"></span>
+                        <span>添加标记</span>
                     </label>
-                    <label class="checkbox-label" title="调用AI模型生成评语">
+                    <label class="checkbox-option">
                         <input type="checkbox" id="option-ai-review" checked>
-                        <span>增加评语</span>
+                        <span class="checkmark"></span>
+                        <span>生成评语</span>
                     </label>
                 </div>
             </div>
 
             <div class="control-section">
-                <h3>批阅要求设置</h3>
-                <div class="button-group">
-                    <button type="submit" form="criteria-form" class="button small-button">保存标准</button>
-                    <button id="reset-criteria-btn" class="button small-button secondary">恢复默认</button>
+                <div class="control-label">
+                    <i class="fas fa-cog"></i>
+                    <span>配置管理</span>
                 </div>
-            </div>
-
-            <div class="control-section">
-                <h3>配置管理</h3>
-                <div class="button-group">
-                    <button id="save-config-btn" class="button small-button">保存配置</button>
-                    <button id="load-config-btn" class="button small-button secondary">加载配置</button>
+                <div class="btn-group">
+                    <button id="save-config-btn" class="btn btn-outline btn-sm">
+                        <i class="fas fa-download"></i>
+                        保存配置
+                    </button>
+                    <button id="load-config-btn" class="btn btn-outline btn-sm">
+                        <i class="fas fa-upload"></i>
+                        加载配置
+                    </button>
                 </div>
             </div>
 
             <div class="control-section action-section">
-                <button id="submit-grading-btn" class="button large-button">开始批阅选定目录</button>
+                <button id="submit-grading-btn" class="btn btn-action">
+                    <i class="fas fa-play"></i>
+                    开始批阅
+                </button>
             </div>
-        </div>
-        
-        <div id="results-container" class="results-container hidden">
-            <div class="results-content">
-                <button class="close-results" aria-label="关闭">&times;</button>
-                <div class="results-header">
-                    <h2 id="results-title">扫描结果</h2>
-                    <div class="results-actions">
-                        <span id="grading-progress" class="grading-progress hidden"></span>
-                    </div>
-                </div>
-                <div id="report-list">
-                    <!-- 报告评估结果将由JS动态加载 -->
-                </div>
-                 <p id="report-loading" class="loading-message hidden">报告处理中，请耐心等待...</p>
-            </div>
-        </div>
-
-        <footer>
-            <p>AI驱动的智能批阅解决方案</p>
         </footer>
     </div>
 
+    <!-- 结果弹窗 -->
+    <div id="results-container" class="modal-overlay hidden">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="results-title">
+                    <i class="fas fa-chart-line"></i>
+                    批阅结果
+                </h2>
+                <button class="close-modal" aria-label="关闭">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div id="grading-progress" class="progress-bar hidden">
+                    <div class="progress-track">
+                        <div class="progress-fill"></div>
+                    </div>
+                    <span class="progress-text"></span>
+                </div>
+                <div id="report-list" class="report-grid">
+                    <!-- 报告结果将由JS动态加载 -->
+                </div>
+                <div id="report-loading" class="loading-indicator">
+                    <div class="spinner"></div>
+                    <span>处理中，请稍候...</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 标准管理弹窗 -->
+    <div id="criteria-manager-modal" class="modal-overlay hidden">
+        <div class="modal-content large">
+            <div class="modal-header">
+                <h2>
+                    <i class="fas fa-list-checks"></i>
+                    批阅标准管理
+                </h2>
+                <button class="close-modal" aria-label="关闭">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="criteria-manager-layout">
+                    <div class="criteria-list-panel">
+                        <div class="panel-header">
+                            <h3>标准列表</h3>
+                            <button id="add-criteria-btn" class="btn btn-primary btn-sm">
+                                <i class="fas fa-plus"></i>
+                                添加标准
+                            </button>
+                        </div>
+                        <div id="criteria-list-container" class="criteria-list">
+                        </div>
+                        <div id="criteria-list-empty" class="empty-state">
+                            <i class="fas fa-file-alt"></i>
+                            <p>暂无批阅标准</p>
+                            <button id="add-first-criteria-btn" class="btn btn-primary">
+                                <i class="fas fa-plus"></i>
+                                创建第一个标准
+                            </button>
+                        </div>
+                    </div>
+                    <div class="criteria-editor-panel">
+                        <div class="panel-header">
+                            <h3 id="editor-title">编辑标准</h3>
+                            <div class="editor-actions">
+                                <button id="save-criteria-btn" class="btn btn-primary btn-sm">
+                                    <i class="fas fa-save"></i>
+                                    保存
+                                </button>
+                                <button id="delete-criteria-btn" class="btn btn-danger btn-sm hidden">
+                                    <i class="fas fa-trash"></i>
+                                    删除
+                                </button>
+                                <button id="cancel-criteria-btn" class="btn btn-secondary btn-sm">
+                                    <i class="fas fa-times"></i>
+                                    取消
+                                </button>
+                            </div>
+                        </div>
+                        <form id="criteria-edit-form">
+                            <input type="hidden" id="criteria-edit-id">
+                            <div class="form-group">
+                                <label for="criteria-edit-name">标准名称</label>
+                                <input type="text" id="criteria-edit-name" required placeholder="输入标准名称">
+                            </div>
+                            <div class="form-group">
+                                <label for="criteria-edit-content">标准内容（支持Markdown）</label>
+                                <textarea id="criteria-edit-content" rows="10" placeholder="输入批阅标准内容..."></textarea>
+                            </div>
+                            <div class="form-group inline">
+                                <div class="inline-field">
+                                    <label for="criteria-edit-min">最低分</label>
+                                    <input type="number" id="criteria-edit-min" min="0" max="100" value="60">
+                                </div>
+                                <div class="inline-field">
+                                    <label for="criteria-edit-max">最高分</label>
+                                    <input type="number" id="criteria-edit-max" min="0" max="100" value="95">
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 通知 -->
+    <div id="toast-container" class="toast-container"></div>
+
     <script src="script.js"></script>
 </body>
-</html> 
+</html>
