@@ -86,7 +86,12 @@
                         <i class="fas fa-upload"></i>
                         上传
                     </button>
+                    <button id="upload-dir-btn" class="btn btn-secondary btn-sm upload-btn" title="选择整个文件夹上传，保留内部目录结构">
+                        <i class="fas fa-folder-open"></i>
+                        上传文件夹
+                    </button>
                     <input type="file" id="file-input" accept=".pdf,.doc,.docx,.zip,.7z,.rar" multiple hidden>
+                    <input type="file" id="dir-input" webkitdirectory hidden>
                 </div>
                 <div id="directory-list" class="directory-tree">
                     <!-- 目录树将由JS动态加载 -->

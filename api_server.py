@@ -2098,11 +2098,14 @@ def scan_report_files(directory: str):
 async def upload_zip_file(
     request: Request,
     files: List[UploadFile] = File(...),
+    rel_paths: Optional[List[str]] = Form(None),
     current_user: Dict[str, Any] = Depends(get_regular_user),
 ):
     """接收多个文件并上传到student_reports目录（仅普通用户）。
 
-    支持散文件（pdf/doc/docx，每个归入独立目录）与压缩包（zip/7z/rar，每个解压到独立目录）。
+    支持：
+      - 散文件（pdf/doc/docx，每个归入独立目录）与压缩包（zip/7z/rar，每个解压到独立目录）
+      - 文件夹上传：前端传 rel_paths（每个文件相对路径），所有文件合并到以文件夹名命名的目录并保留内部结构
     """
     if not files:
         raise HTTPException(status_code=400, detail="未接收到任何文件")
@@ -2111,19 +2114,35 @@ async def upload_zip_file(
     base_path = os.path.join("student_reports", str(user_id))
     os.makedirs(base_path, exist_ok=True)
 
+    is_dir_upload = bool(rel_paths) and len(rel_paths) == len(files)
+    if is_dir_upload:
+        first_rel = (rel_paths[0] or "").replace("\\", "/")
+        dir_name = first_rel.split("/")[0] or "unnamed"
+
     results = []
     total_file_count = 0
 
-    for file in files:
+    for i, file in enumerate(files):
         original_filename = file.filename or ""
         if not original_filename:
             await file.close()
             continue
 
-        base_name = os.path.splitext(os.path.basename(original_filename))[0]
         ext = os.path.splitext(original_filename)[1].lower()
-        dir_name = base_name or "unnamed"
+
+        if is_dir_upload:
+            rel = (rel_paths[i] or "").replace("\\", "/")
+            rel_parts = [p for p in rel.split("/") if p]
+            dir_name = rel_parts[0] if rel_parts else "unnamed"
+            sub_dir = os.path.join(*rel_parts[1:-1]) if len(rel_parts) > 2 else ""
+            dest_name = rel_parts[-1] if rel_parts else original_filename
+        else:
+            dir_name = os.path.splitext(os.path.basename(original_filename))[0] or "unnamed"
+            sub_dir = ""
+            dest_name = os.path.basename(original_filename)
+
         extract_path = os.path.join(base_path, dir_name)
+        file_target_dir = os.path.join(extract_path, sub_dir) if sub_dir else extract_path
 
         try:
             with temp_file(suffix=ext or ".bin", prefix="upload_") as temp_path:
@@ -2131,12 +2150,12 @@ async def upload_zip_file(
                     shutil.copyfileobj(file.file, buffer)
 
                 if ext in UPLOAD_ARCHIVE_EXTENSIONS:
-                    os.makedirs(extract_path, exist_ok=True)
-                    file_count = _extract_archive(temp_path, extract_path)
+                    os.makedirs(file_target_dir, exist_ok=True)
+                    file_count = _extract_archive(temp_path, file_target_dir)
                     status_msg = f"文件 '{original_filename}' 已上传并解压到 '{dir_name}' 目录 ({file_count} 个文件)"
                 elif ext in UPLOAD_FILE_EXTENSIONS:
-                    os.makedirs(extract_path, exist_ok=True)
-                    shutil.move(temp_path, os.path.join(extract_path, os.path.basename(original_filename)))
+                    os.makedirs(file_target_dir, exist_ok=True)
+                    shutil.move(temp_path, os.path.join(file_target_dir, dest_name))
                     file_count = 1
                     status_msg = f"文件 '{original_filename}' 已上传到 '{dir_name}' 目录"
                 else:
