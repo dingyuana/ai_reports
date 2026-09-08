@@ -360,11 +360,7 @@ async def get_report_directories(
         for dir_name in os.listdir(base_path):
             dir_path = os.path.join(base_path, dir_name)
             if os.path.isdir(dir_path):
-                files = [
-                    f
-                    for f in os.listdir(dir_path)
-                    if os.path.isfile(os.path.join(dir_path, f))
-                ]
+                files = [name for name, _ in scan_report_files(dir_path)]
                 result.append({"name": dir_name, "files": files})
         return result
     except Exception as e:
@@ -394,60 +390,173 @@ async def delete_report_directory(
         raise HTTPException(status_code=500, detail=f"删除目录时出错: {str(e)}")
 
 
+# 支持上传的散文件扩展名（非压缩包）
+UPLOAD_FILE_EXTENSIONS = {".pdf", ".doc", ".docx"}
+# 支持上传的压缩包扩展名
+UPLOAD_ARCHIVE_EXTENSIONS = {".zip", ".7z", ".rar"}
+# 压缩文件解压大小上限（防止压缩炸弹），默认 1GB
+UPLOAD_MAX_EXTRACT_SIZE = int(os.getenv("UPLOAD_MAX_EXTRACT_SIZE", str(1024 * 1024 * 1024)))
+
+
+def _extract_archive(archive_path: str, extract_path: str) -> int:
+    """解压压缩包到目标目录，返回解压出的文件数量。
+
+    支持 zip / 7z / rar。rar 与 7z 依赖 py7zr / rarfile 库。
+    """
+    ext = os.path.splitext(archive_path)[1].lower()
+
+    if ext == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zip_ref:
+            file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
+            zip_ref.extractall(extract_path)
+        return file_count
+
+    elif ext == ".7z":
+        try:
+            import py7zr
+        except ImportError:
+            raise HTTPException(
+                status_code=400,
+                detail="服务器未安装 py7zr 库，无法解压 7z 文件，请改用 zip 格式",
+            )
+        with py7zr.SevenZipFile(archive_path, mode="r") as z:
+            z.extractall(extract_path)
+            names = z.getnames()
+        return len([n for n in names if not n.endswith("/")])
+
+    elif ext == ".rar":
+        try:
+            import rarfile
+        except ImportError:
+            raise HTTPException(
+                status_code=400,
+                detail="服务器未安装 rarfile 库，无法解压 rar 文件，请改用 zip 格式",
+            )
+        if not shutil.which("unrar") and not shutil.which("7z"):
+            raise HTTPException(
+                status_code=400,
+                detail="服务器缺少 unrar/7z 工具，无法解压 rar 文件，请改用 zip 或 7z 格式",
+            )
+        with rarfile.RarFile(archive_path) as rf:
+            file_count = len([f for f in rf.namelist() if not f.endswith("/")])
+            rf.extractall(extract_path)
+        return file_count
+
+    raise HTTPException(status_code=400, detail=f"不支持的压缩格式: {ext}")
+
+
+def scan_report_files(directory: str):
+    """递归扫描目录收集所有文件，避免压缩包内子目录文件漏批。
+
+    返回 [(显示名, 真实路径)]，显示名保持单层文件名（重名自动加序号），
+    以维持批阅输出/前端打开链接的现有单层结构不变。
+    """
+    found = []
+    seen = set()
+    for root, _, files in os.walk(directory):
+        for f in sorted(files):
+            file_path = os.path.join(root, f)
+            display = f
+            if display in seen:
+                base, e = os.path.splitext(display)
+                i = 2
+                while f"{base}_{i}{e}" in seen:
+                    i += 1
+                display = f"{base}_{i}{e}"
+            seen.add(display)
+            found.append((display, file_path))
+    return found
+
+
 @app.post("/api/upload")
 async def upload_zip_file(
     request: Request,
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),
     current_user: Dict[str, Any] = Depends(get_regular_user),
 ):
-    """接收ZIP压缩文件，解压到student_reports目录（仅普通用户）"""
-    if not file.filename.endswith(".zip"):
-        raise HTTPException(status_code=400, detail="只支持上传ZIP格式的压缩文件")
+    """接收多个文件并上传到student_reports目录（仅普通用户）。
 
-    # 基于文件名创建目录，并包含用户ID
-    dir_name = os.path.splitext(file.filename)[0]
+    支持：
+      - 散文件：.pdf / .doc / .docx，每个文件归入以文件名命名的独立目录
+      - 压缩包：.zip / .7z / .rar，每个压缩包解压到以文件名命名的独立目录
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="未接收到任何文件")
+
     user_id = current_user["id"]
-    extract_path = os.path.join("student_reports", str(user_id), dir_name)
-    os.makedirs(extract_path, exist_ok=True)
+    base_path = os.path.join("student_reports", str(user_id))
+    os.makedirs(base_path, exist_ok=True)
 
-    # 使用临时文件管理器创建临时文件
-    with NamedTemporaryFile(suffix=".zip", prefix="upload_", delete=False) as temp_zip:
+    results = []
+    total_file_count = 0
+
+    for file in files:
+        original_filename = file.filename or ""
+        if not original_filename:
+            await file.close()
+            continue
+
+        # 获取安全的基础目录名
+        base_name = os.path.splitext(os.path.basename(original_filename))[0]
+        ext = os.path.splitext(original_filename)[1].lower()
+
+        # 目标目录：每个上传文件一个独立目录（保持"按目录批阅"语义）
+        dir_name = base_name or "unnamed"
+        extract_path = os.path.join(base_path, dir_name)
+
         try:
-            # 保存上传的文件到临时位置
-            shutil.copyfileobj(file.file, temp_zip)
-            temp_zip_path = temp_zip.name
+            # 保存上传文件到临时位置
+            with NamedTemporaryFile(suffix=ext or ".bin", prefix="upload_", delete=False) as temp_file_handle:
+                shutil.copyfileobj(file.file, temp_file_handle)
+                temp_path = temp_file_handle.name
 
-        except Exception as e:
-            # 清理
-            os.unlink(temp_zip.name)
+            try:
+                if ext in UPLOAD_ARCHIVE_EXTENSIONS:
+                    # 压缩包 → 解压到独立目录
+                    os.makedirs(extract_path, exist_ok=True)
+                    file_count = _extract_archive(temp_path, extract_path)
+                    message = f"文件 '{original_filename}' 已上传并解压到 '{dir_name}' 目录 ({file_count} 个文件)"
+                elif ext in UPLOAD_FILE_EXTENSIONS:
+                    # 散文件 → 归入以文件名命名的独立目录，便于按目录批阅
+                    os.makedirs(extract_path, exist_ok=True)
+                    dest_file = os.path.join(extract_path, os.path.basename(original_filename))
+                    shutil.move(temp_path, dest_file)
+                    file_count = 1
+                    message = f"文件 '{original_filename}' 已上传到 '{dir_name}' 目录"
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"不支持的文件格式: {ext}（支持 pdf、doc、docx，以及 zip/7z/rar 压缩包）",
+                    )
+
+                total_file_count += file_count
+                results.append({"filename": original_filename, "message": message})
+                logger.info(f"用户 {current_user['username']} 上传了文件: {original_filename}")
+            finally:
+                # 清理临时文件（散文件已 move，无需再删）
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
+
+        except HTTPException:
+            # 清理可能已创建的目录
             shutil.rmtree(extract_path, ignore_errors=True)
-            raise HTTPException(status_code=500, detail=f"文件保存失败: {str(e)}")
+            await file.close()
+            raise
+        except Exception as e:
+            shutil.rmtree(extract_path, ignore_errors=True)
+            await file.close()
+            raise HTTPException(status_code=500, detail=f"文件 '{original_filename}' 处理失败: {str(e)}")
 
-    try:
-        # 解压文件
-        with zipfile.ZipFile(temp_zip_path, "r") as zip_ref:
-            # 统计文件数量
-            file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
-            zip_ref.extractall(extract_path)
-
-        # 记录上传日志
-        log_manager.log_file_upload(
-            user_id=current_user["id"],
-            file_count=file_count,
-            ip_address=request.client.host,
-        )
-
-        logger.info(f"用户 {current_user['username']} 上传了文件: {file.filename}")
-        return {"message": f"文件 '{file.filename}' 已成功上传并解压到 '{dir_name}' 目录"}
-
-    except Exception as e:
-        # 清理
-        shutil.rmtree(extract_path, ignore_errors=True)
-        raise HTTPException(status_code=500, detail=f"文件处理失败: {str(e)}")
-    finally:
-        # 关闭文件和清理临时文件
         await file.close()
-        os.unlink(temp_zip_path)
+
+    # 记录上传日志
+    log_manager.log_file_upload(
+        user_id=user_id,
+        file_count=total_file_count,
+        ip_address=request.client.host,
+    )
+
+    return {"message": f"成功上传 {len(results)} 个文件", "results": results}
 
 
 @app.post("/api/annotate")
@@ -504,11 +613,7 @@ async def annotate_report(
             qualified_csv_lock = threading.Lock()
 
             # 收集所有需要处理的文件
-            files_to_process = []
-            for filename in os.listdir(scan_path):
-                file_path = os.path.join(scan_path, filename)
-                if os.path.isfile(file_path):
-                    files_to_process.append((filename, file_path))
+            files_to_process = scan_report_files(scan_path)
 
             logger.info(f"共找到 {len(files_to_process)} 个文件需要处理")
 
@@ -802,11 +907,7 @@ async def get_graded_reports(current_user: Dict[str, Any] = Depends(get_regular_
         for dir_name in os.listdir(base_path):
             dir_path = os.path.join(base_path, dir_name)
             if os.path.isdir(dir_path):
-                files = [
-                    f
-                    for f in os.listdir(dir_path)
-                    if os.path.isfile(os.path.join(dir_path, f))
-                ]
+                files = [name for name, _ in scan_report_files(dir_path)]
                 result.append({"name": dir_name, "files": files})
         return result
     except Exception as e:

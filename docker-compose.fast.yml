@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: ai_report_db
+    environment:
+      POSTGRES_DB: ai_report
+      POSTGRES_USER: ai_report_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
+    volumes:
+      - ai_report_postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5433:5432"
+    networks:
+      - grading-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai_report_redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - ai_report_redis_data:/data
+    networks:
+      - grading-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.fast
+    container_name: ai_report_app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - PORT=8000
+      - DATABASE_URL=postgresql://ai_report_user:${DB_PASSWORD:-password}@db:5432/ai_report
+      - REDIS_URL=redis://redis:6380
+      - REPORTS_DIR=/app/student_reports
+      - OUTPUT_DIR=/app/graded_reports
+      - TEMP_DIR=/app/tmp
+      - LOGS_DIR=/app/logs
+    volumes:
+      - ai_report_student_reports:/app/student_reports
+      - ai_report_graded_reports:/app/graded_reports
+      - ai_report_output_data:/app/output_data
+      - ai_report_app_logs:/app/logs
+      - ai_report_nginx_logs:/app/nginx_logs
+    tmpfs:
+      - /app/tmp:size=512m   # 临时缓存目录，用内存挂载，容器停止后自动清空
+    networks:
+      - grading-network
+    restart: unless-stopped
+
+volumes:
+  ai_report_student_reports:
+  ai_report_graded_reports:
+  ai_report_output_data:
+  ai_report_app_logs:
+  ai_report_nginx_logs:
+  ai_report_postgres_data:
+  ai_report_redis_data:
+
+networks:
+  grading-network:

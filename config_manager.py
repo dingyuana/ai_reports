@@ -1,4 +1,4 @@
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from database import get_db_cursor
 
 class ConfigManager:
@@ -32,19 +32,17 @@ class ConfigManager:
 """
 
     def get_user_config(self, user_id: int) -> Optional[Dict[str, Any]]:
-        """获取用户配置"""
         try:
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
                     SELECT id, user_id, criteria, min_score, max_score, created_at, updated_at
                     FROM user_configs
-                    WHERE user_id = %s
+                    WHERE user_id = ?
                     """,
                     (user_id,)
                 )
                 result = cursor.fetchone()
-                
                 if result:
                     return {
                         'id': result[0],
@@ -61,24 +59,28 @@ class ConfigManager:
             return None
 
     def get_or_create_user_config(self, user_id: int) -> Dict[str, Any]:
-        """获取或创建用户配置"""
         config = self.get_user_config(user_id)
-        
         if config:
             return config
-        
         try:
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
                     INSERT INTO user_configs (user_id, criteria, min_score, max_score)
-                    VALUES (%s, %s, %s, %s)
-                    RETURNING id, user_id, criteria, min_score, max_score, created_at, updated_at
+                    VALUES (?, ?, ?, ?)
                     """,
                     (user_id, self.default_criteria, 60, 95)
                 )
+                config_id = cursor.lastrowid
+                cursor.execute(
+                    """
+                    SELECT id, user_id, criteria, min_score, max_score, created_at, updated_at
+                    FROM user_configs
+                    WHERE id = ?
+                    """,
+                    (config_id,)
+                )
                 result = cursor.fetchone()
-                
                 return {
                     'id': result[0],
                     'user_id': result[1],
@@ -97,29 +99,16 @@ class ConfigManager:
                 'max_score': 95
             }
 
-    def update_user_config(
-        self,
-        user_id: int,
-        criteria: Optional[str] = None,
-        min_score: Optional[int] = None,
-        max_score: Optional[int] = None
-    ) -> bool:
-        """更新用户配置"""
+    def update_user_config(self, user_id: int, criteria: Optional[str] = None, min_score: Optional[int] = None, max_score: Optional[int] = None) -> bool:
         try:
             with get_db_cursor() as cursor:
-                # 首先检查用户配置是否存在
-                cursor.execute(
-                    "SELECT id FROM user_configs WHERE user_id = %s",
-                    (user_id,)
-                )
+                cursor.execute("SELECT id FROM user_configs WHERE user_id = ?", (user_id,))
                 exists = cursor.fetchone()
-                
                 if not exists:
-                    # 如果不存在，创建新配置
                     cursor.execute(
                         """
                         INSERT INTO user_configs (user_id, criteria, min_score, max_score)
-                        VALUES (%s, %s, %s, %s)
+                        VALUES (?, ?, ?, ?)
                         """,
                         (
                             user_id,
@@ -129,34 +118,25 @@ class ConfigManager:
                         )
                     )
                     return True
-                
-                # 如果存在，更新配置
                 update_fields = []
                 params = []
-                
                 if criteria is not None:
-                    update_fields.append("criteria = %s")
+                    update_fields.append("criteria = ?")
                     params.append(criteria)
-                
                 if min_score is not None:
-                    update_fields.append("min_score = %s")
+                    update_fields.append("min_score = ?")
                     params.append(min_score)
-                
                 if max_score is not None:
-                    update_fields.append("max_score = %s")
+                    update_fields.append("max_score = ?")
                     params.append(max_score)
-                
                 if not update_fields:
                     return False
-                
                 params.append(user_id)
-                
                 query = f"""
                     UPDATE user_configs
                     SET {', '.join(update_fields)}, updated_at = CURRENT_TIMESTAMP
-                    WHERE user_id = %s
+                    WHERE user_id = ?
                 """
-                
                 cursor.execute(query, params)
                 return cursor.rowcount > 0
         except Exception as e:
@@ -166,23 +146,199 @@ class ConfigManager:
             return False
 
     def get_criteria_with_score_range(self, user_id: int) -> str:
-        """获取包含分数范围的提示词"""
         config = self.get_or_create_user_config(user_id)
-        
         criteria = config['criteria']
         min_score = config['min_score']
         max_score = config['max_score']
-        
         criteria_with_range = criteria.replace(
             "实际得分范围要在指定分数之间",
             f"实际得分范围要在{min_score}分到{max_score}分之间"
         )
-        
         criteria_with_range = criteria_with_range.replace(
             "总分需在指定分数范围内",
             f"总分需在{min_score}分到{max_score}分范围内"
         )
-        
         return criteria_with_range
 
+    def get_all_criteria(self, user_id: int) -> List[Dict[str, Any]]:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, name, criteria, min_score, max_score, is_active, created_at, updated_at
+                    FROM grading_criteria
+                    WHERE user_id = ?
+                    ORDER BY is_active DESC, updated_at DESC
+                    """,
+                    (user_id,)
+                )
+                results = cursor.fetchall()
+                return [
+                    {
+                        'id': row[0],
+                        'name': row[1],
+                        'criteria': row[2],
+                        'min_score': row[3],
+                        'max_score': row[4],
+                        'is_active': row[5] == 1,
+                        'created_at': row[6],
+                        'updated_at': row[7]
+                    }
+                    for row in results
+                ]
+        except Exception as e:
+            print(f"获取批阅标准列表失败: {e}")
+            return []
+
+    def get_criteria_by_id(self, user_id: int, criteria_id: int) -> Optional[Dict[str, Any]]:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, name, criteria, min_score, max_score, is_active, created_at, updated_at
+                    FROM grading_criteria
+                    WHERE user_id = ? AND id = ?
+                    """,
+                    (user_id, criteria_id)
+                )
+                result = cursor.fetchone()
+                if result:
+                    return {
+                        'id': result[0],
+                        'name': result[1],
+                        'criteria': result[2],
+                        'min_score': result[3],
+                        'max_score': result[4],
+                        'is_active': result[5] == 1,
+                        'created_at': result[6],
+                        'updated_at': result[7]
+                    }
+                return None
+        except Exception as e:
+            print(f"获取批阅标准失败: {e}")
+            return None
+
+    def create_criteria(self, user_id: int, name: str, criteria: str, min_score: int = 60, max_score: int = 95) -> Optional[int]:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO grading_criteria (user_id, name, criteria, min_score, max_score)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (user_id, name, criteria, min_score, max_score)
+                )
+                return cursor.lastrowid
+        except Exception as e:
+            print(f"创建批阅标准失败: {e}")
+            return None
+
+    def update_criteria(self, user_id: int, criteria_id: int, name: str = None, criteria: str = None, min_score: int = None, max_score: int = None) -> bool:
+        try:
+            with get_db_cursor() as cursor:
+                update_fields = []
+                params = []
+                if name is not None:
+                    update_fields.append("name = ?")
+                    params.append(name)
+                if criteria is not None:
+                    update_fields.append("criteria = ?")
+                    params.append(criteria)
+                if min_score is not None:
+                    update_fields.append("min_score = ?")
+                    params.append(min_score)
+                if max_score is not None:
+                    update_fields.append("max_score = ?")
+                    params.append(max_score)
+                if not update_fields:
+                    return False
+                params.extend([user_id, criteria_id])
+                query = f"""
+                    UPDATE grading_criteria
+                    SET {', '.join(update_fields)}, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = ? AND id = ?
+                """
+                cursor.execute(query, params)
+                return cursor.rowcount > 0
+        except Exception as e:
+            print(f"更新批阅标准失败: {e}")
+            return False
+
+    def delete_criteria(self, user_id: int, criteria_id: int) -> bool:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    DELETE FROM grading_criteria
+                    WHERE user_id = ? AND id = ?
+                    """,
+                    (user_id, criteria_id)
+                )
+                return cursor.rowcount > 0
+        except Exception as e:
+            print(f"删除批阅标准失败: {e}")
+            return False
+
+    def set_active_criteria(self, user_id: int, criteria_id: int) -> bool:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE grading_criteria
+                    SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = ?
+                    """,
+                    (user_id,)
+                )
+                cursor.execute(
+                    """
+                    UPDATE grading_criteria
+                    SET is_active = 1, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = ? AND id = ?
+                    """,
+                    (user_id, criteria_id)
+                )
+                criteria = self.get_criteria_by_id(user_id, criteria_id)
+                if criteria:
+                    self.update_user_config(
+                        user_id,
+                        criteria=criteria['criteria'],
+                        min_score=criteria['min_score'],
+                        max_score=criteria['max_score']
+                    )
+                return cursor.rowcount > 0
+        except Exception as e:
+            print(f"设置活跃批阅标准失败: {e}")
+            return False
+
+    def get_active_criteria(self, user_id: int) -> Optional[Dict[str, Any]]:
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, name, criteria, min_score, max_score, is_active, created_at, updated_at
+                    FROM grading_criteria
+                    WHERE user_id = ? AND is_active = 1
+                    LIMIT 1
+                    """,
+                    (user_id,)
+                )
+                result = cursor.fetchone()
+                if result:
+                    return {
+                        'id': result[0],
+                        'name': result[1],
+                        'criteria': result[2],
+                        'min_score': result[3],
+                        'max_score': result[4],
+                        'is_active': result[5] == 1,
+                        'created_at': result[6],
+                        'updated_at': result[7]
+                    }
+                return None
+        except Exception as e:
+            print(f"获取活跃批阅标准失败: {e}")
+            return None
+
 config_manager = ConfigManager()
+

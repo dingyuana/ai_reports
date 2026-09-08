@@ -617,11 +617,7 @@ async def get_report_directories(
         for dir_name in os.listdir(base_path):
             dir_path = os.path.join(base_path, dir_name)
             if os.path.isdir(dir_path):
-                files = [
-                    f
-                    for f in os.listdir(dir_path)
-                    if os.path.isfile(os.path.join(dir_path, f))
-                ]
+                files = [name for name, _ in scan_report_files(dir_path)]
                 result.append({"name": dir_name, "files": files})
         return result
     except Exception as e:
@@ -641,11 +637,7 @@ async def get_graded_reports(current_user: Dict[str, Any] = Depends(get_regular_
         for dir_name in os.listdir(base_path):
             dir_path = os.path.join(base_path, dir_name)
             if os.path.isdir(dir_path):
-                files = [
-                    f
-                    for f in os.listdir(dir_path)
-                    if os.path.isfile(os.path.join(dir_path, f))
-                ]
+                files = [name for name, _ in scan_report_files(dir_path)]
                 result.append({"name": dir_name, "files": files})
         return result
     except Exception as e:
@@ -694,7 +686,7 @@ class AnnotateScanModel(BaseModel):
     add_markings: bool
     ai_review: bool
     auto_grading: bool
-    selected_model: str = "Qwen/QwQ-32B"
+    selected_model: str = "thudm/glm-z1-9b-0414"
     min_score: int = 60
     max_score: int = 95
 
@@ -714,13 +706,13 @@ async def run_in_threadpool(func, *args, **kwargs):
 
 async def invoke_ark_model(
     prompt: str,
-    model_name: str = "Qwen/QwQ-32B",
+    model_name: str = "thudm/glm-z1-9b-0414",
     max_retries: int = 20,
     timeout: int = 120,
     cancel_event=None,
 ) -> Optional[str]:
     """
-    调用大模型进行评估，支持重试和超时
+    调用大模型进行评估，支持重试、超时和模型降级
 
     Args:
         prompt: 提示文本
@@ -732,145 +724,183 @@ async def invoke_ark_model(
     Returns:
         模型响应文本，失败时返回None
     """
-    # 使用较短的超时时间以快速响应取消事件
+    available_models = [
+        "thudm/glm-z1-9b-0414",
+        "GLM-4-Flash",
+        "qwen/qwen3-8b",
+    ]
+    
+    models_to_try = [model_name] + [m for m in available_models if m != model_name]
+    
     effective_timeout = min(timeout, 30)
 
-    for attempt in range(max_retries):
-        # 检查是否需要取消任务
-        if cancel_event and cancel_event.is_set():
-            print(f"任务已取消，停止调用AI模型")
-            return None
-
-        try:
-            print(f"尝试调用AI模型 {model_name} (尝试 {attempt + 1}/{max_retries})")
-
-            # 根据模型名称选择不同的调用方式
-            if model_name.startswith("doubao"):
-                # 调用豆包模型API
-                API_KEY = os.getenv("ARK_API_KEY", "")
-                API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
-
-                # 构建请求参数
-                payload = {
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.7,
-                }
-
-                # 发送请求
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {API_KEY}",
-                }
-
-                # 使用httpx异步客户端，支持取消
-                timeout = httpx.Timeout(timeout, connect=10.0)
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    response = await client.post(API_URL, json=payload, headers=headers)
-
-                    # 处理响应
-                    if response.status_code == 200:
-                        result = response.json()
-                        return result["choices"][0]["message"]["content"]
-                    elif response.status_code == 429:
-                        raise RateLimitError(f"豆包API限流，状态码: 429")
-                    else:
-                        raise Exception(
-                            f"豆包API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
-                        )
-
-            elif model_name.startswith("GLM-4-Flash"):
-                # 调用智谱AI GLM-4-Flash模型API
-                API_KEY = os.getenv("AI_API_KEY", "")
-                API_URL = os.getenv("AI_API_ENDPOINT", "https://open.bigmodel.cn/api/paas/v4") + "/chat/completions"
-
-                # 构建请求参数
-                payload = {
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.7,
-                    "max_tokens": 4096,
-                }
-
-                # 发送请求
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {API_KEY}",
-                }
-
-                # 使用httpx异步客户端，支持取消
-                timeout = httpx.Timeout(timeout, connect=10.0)
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    response = await client.post(API_URL, json=payload, headers=headers)
-
-                    # 处理响应
-                    if response.status_code == 200:
-                        result = response.json()
-                        return result["choices"][0]["message"]["content"]
-                    elif response.status_code == 429:
-                        raise RateLimitError(f"智谱AI API限流，状态码: 429")
-                    else:
-                        raise Exception(
-                            f"智谱AI API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
-                        )
-
-            elif model_name in [
-                "thudm/glm-z1-9b-0414",
-                "qwen/qwen3-8b",
-                "Qwen/QwQ-32B",
-            ]:
-                # 调用硅基流动API
-                API_KEY = "sk-kmqzqvmpwqhdxanpafbkytnfrdstifwgdvcglzrjkolyhzsq"
-                API_URL = "https://api.siliconflow.cn/v1/chat/completions"
-
-                # 硅基流动API使用完整的模型标识符
-                siliconflow_model_name = model_name
-
-                # 构建请求参数
-                payload = {
-                    "model": siliconflow_model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.3,
-                }
-
-                # 发送请求
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {API_KEY}",
-                }
-
-                # 使用httpx异步客户端，支持取消
-                timeout = httpx.Timeout(timeout, connect=10.0)
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    response = await client.post(API_URL, json=payload, headers=headers)
-
-                    # 处理响应
-                    if response.status_code == 200:
-                        result = response.json()
-                        return result["choices"][0]["message"]["content"]
-                    elif response.status_code == 429:
-                        raise RateLimitError(f"硅基流动API限流，状态码: 429")
-                    else:
-                        raise Exception(
-                            f"API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
-                        )
-            else:
-                # 不支持的模型
-                raise Exception(f"不支持的模型: {model_name}")
-
-        except httpx.TimeoutException:
-            print(f"AI模型 {model_name} 请求超时 (尝试 {attempt + 1}/{max_retries})")
-            if attempt == max_retries - 1:
-                print(
-                    f"AI模型 {model_name} 请求超时，已达到最大重试次数: {max_retries}"
-                )
+    for model_idx, current_model in enumerate(models_to_try):
+        for attempt in range(max_retries):
+            if cancel_event and cancel_event.is_set():
+                print(f"任务已取消，停止调用AI模型")
                 return None
-        except RateLimitError as e:
-            print(f"AI模型 {model_name} 限流 (尝试 {attempt + 1}/{max_retries}): {str(e)}")
-            if attempt == max_retries - 1:
-                raise
-            wait_time = min(2 ** attempt, 30)
-            print(f"限流等待 {wait_time} 秒后重试...")
+
+            try:
+                print(f"尝试调用AI模型 {current_model} (尝试 {attempt + 1}/{max_retries})")
+
+                if current_model.startswith("doubao"):
+                    API_KEY = os.getenv("ARK_API_KEY", "")
+                    API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+
+                    payload = {
+                        "model": current_model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.7,
+                    }
+
+                    headers = {
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {API_KEY}",
+                    }
+
+                    req_timeout = httpx.Timeout(timeout, connect=10.0)
+                    async with httpx.AsyncClient(timeout=req_timeout) as client:
+                        response = await client.post(API_URL, json=payload, headers=headers)
+
+                        if response.status_code == 200:
+                            result = response.json()
+                            print(f"AI模型 {current_model} 调用成功")
+                            return result["choices"][0]["message"]["content"]
+                        elif response.status_code == 429:
+                            raise RateLimitError(f"豆包API限流，状态码: 429")
+                        elif response.status_code == 403:
+                            raise Exception(
+                                f"豆包API权限不足，状态码: 403, 错误信息: {response.text}"
+                            )
+                        else:
+                            raise Exception(
+                                f"豆包API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
+                            )
+
+                elif current_model.startswith("GLM-4-Flash"):
+                    API_KEY = os.getenv("AI_API_KEY", "")
+                    API_URL = os.getenv("AI_API_ENDPOINT", "https://open.bigmodel.cn/api/paas/v4") + "/chat/completions"
+
+                    payload = {
+                        "model": current_model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.7,
+                        "max_tokens": 4096,
+                    }
+
+                    headers = {
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {API_KEY}",
+                    }
+
+                    req_timeout = httpx.Timeout(timeout, connect=10.0)
+                    async with httpx.AsyncClient(timeout=req_timeout) as client:
+                        response = await client.post(API_URL, json=payload, headers=headers)
+
+                        if response.status_code == 200:
+                            result = response.json()
+                            print(f"AI模型 {current_model} 调用成功")
+                            return result["choices"][0]["message"]["content"]
+                        elif response.status_code == 429:
+                            raise RateLimitError(f"智谱AI API限流，状态码: 429")
+                        elif response.status_code == 403:
+                            raise Exception(
+                                f"智谱AI API权限不足，状态码: 403, 错误信息: {response.text}"
+                            )
+                        else:
+                            raise Exception(
+                                f"智谱AI API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
+                            )
+
+                elif current_model in [
+                    "thudm/glm-z1-9b-0414",
+                    "qwen/qwen3-8b",
+                ]:
+                    API_KEY = "sk-kmqzqvmpwqhdxanpafbkytnfrdstifwgdvcglzrjkolyhzsq"
+                    API_URL = "https://api.siliconflow.cn/v1/chat/completions"
+
+                    payload = {
+                        "model": current_model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.3,
+                    }
+
+                    headers = {
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {API_KEY}",
+                    }
+
+                    req_timeout = httpx.Timeout(timeout, connect=10.0)
+                    async with httpx.AsyncClient(timeout=req_timeout) as client:
+                        response = await client.post(API_URL, json=payload, headers=headers)
+
+                        if response.status_code == 200:
+                            result = response.json()
+                            print(f"AI模型 {current_model} 调用成功")
+                            return result["choices"][0]["message"]["content"]
+                        elif response.status_code == 429:
+                            raise RateLimitError(f"硅基流动API限流，状态码: 429")
+                        elif response.status_code == 403:
+                            raise Exception(
+                                f"硅基流动API权限不足，状态码: 403, 错误信息: {response.text}"
+                            )
+                        else:
+                            raise Exception(
+                                f"API请求失败，状态码: {response.status_code}, 错误信息: {response.text}"
+                            )
+                else:
+                    raise Exception(f"不支持的模型: {current_model}")
+
+            except httpx.TimeoutException:
+                print(f"AI模型 {current_model} 请求超时 (尝试 {attempt + 1}/{max_retries})")
+                if attempt == max_retries - 1:
+                    if model_idx < len(models_to_try) - 1:
+                        print(f"AI模型 {current_model} 所有重试均失败，尝试降级到下一个模型")
+                        break
+                    else:
+                        print(f"AI模型 {current_model} 请求超时，已达到最大重试次数: {max_retries}")
+                        return None
+            except RateLimitError as e:
+                print(f"AI模型 {current_model} 限流 (尝试 {attempt + 1}/{max_retries}): {str(e)}")
+                if attempt == max_retries - 1:
+                    if model_idx < len(models_to_try) - 1:
+                        print(f"AI模型 {current_model} 限流，尝试降级到下一个模型")
+                        break
+                    else:
+                        raise
+                wait_time = min(2 ** attempt, 30)
+                print(f"限流等待 {wait_time} 秒后重试...")
+                step = 0.5
+                slept = 0
+                while slept < wait_time:
+                    if cancel_event and cancel_event.is_set():
+                        print("任务已取消，停止等待")
+                        return None
+                    await asyncio.sleep(min(step, wait_time - slept))
+                    slept += step
+            except Exception as e:
+                error_msg = str(e)
+                print(f"AI模型 {current_model} 调用失败 (尝试 {attempt + 1}/{max_retries}): {error_msg}")
+
+                if "403" in error_msg or "Model disabled" in error_msg:
+                    if model_idx < len(models_to_try) - 1:
+                        print(f"AI模型 {current_model} 已禁用或权限不足，尝试降级到下一个模型")
+                        break
+                    else:
+                        print(f"AI模型 {current_model} 已禁用或权限不足，无其他模型可用")
+                        return None
+
+                if attempt == max_retries - 1:
+                    if model_idx < len(models_to_try) - 1:
+                        print(f"AI模型 {current_model} 所有重试均失败，尝试降级到下一个模型")
+                        break
+                    else:
+                        print(f"AI模型 {current_model} 调用失败，已达到最大重试次数: {max_retries}")
+                        return None
+
+            wait_time = 1
+            print(f"等待 {wait_time} 秒后重试...")
+
             step = 0.5
             slept = 0
             while slept < wait_time:
@@ -879,30 +909,8 @@ async def invoke_ark_model(
                     return None
                 await asyncio.sleep(min(step, wait_time - slept))
                 slept += step
-        except Exception as e:
-            print(
-                f"AI模型 {model_name} 调用失败 (尝试 {attempt + 1}/{max_retries}): {str(e)}"
-            )
 
-            if attempt == max_retries - 1:
-                print(
-                    f"AI模型 {model_name} 调用失败，已达到最大重试次数: {max_retries}"
-                )
-                return None
-
-        wait_time = 1
-        print(f"等待 {wait_time} 秒后重试...")
-
-        step = 0.5
-        slept = 0
-        while slept < wait_time:
-            if cancel_event and cancel_event.is_set():
-                print("任务已取消，停止等待")
-                return None
-            await asyncio.sleep(min(step, wait_time - slept))
-            slept += step
-
-    return None  # 不应该到达这里，但为了安全起见
+    return None
 
 
 def convert_word_to_pdf_with_retry(
@@ -1579,11 +1587,7 @@ async def annotate_report(
             qualified_csv_lock = threading.Lock()
 
             # 收集所有需要处理的文件
-            files_to_process = []
-            for filename in os.listdir(scan_path):
-                file_path = os.path.join(scan_path, filename)
-                if os.path.isfile(file_path):
-                    files_to_process.append((filename, file_path))
+            files_to_process = scan_report_files(scan_path)
 
             print(f"共找到 {len(files_to_process)} 个文件需要处理")
 
@@ -2017,50 +2021,152 @@ async def get_criteria_by_id(
     return criteria
 
 
+# 支持上传的散文件扩展名（非压缩包）
+UPLOAD_FILE_EXTENSIONS = {".pdf", ".doc", ".docx"}
+# 支持上传的压缩包扩展名
+UPLOAD_ARCHIVE_EXTENSIONS = {".zip", ".7z", ".rar"}
+
+
+def _extract_archive(archive_path: str, extract_path: str) -> int:
+    """解压压缩包到目标目录并返回解压出的文件数量（支持 zip/7z/rar）。"""
+    ext = os.path.splitext(archive_path)[1].lower()
+
+    if ext == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zip_ref:
+            file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
+            zip_ref.extractall(extract_path)
+        return file_count
+
+    elif ext == ".7z":
+        try:
+            import py7zr
+        except ImportError:
+            raise HTTPException(
+                status_code=400,
+                detail="服务器未安装 py7zr 库，无法解压 7z 文件，请改用 zip 格式",
+            )
+        with py7zr.SevenZipFile(archive_path, mode="r") as z:
+            z.extractall(extract_path)
+            names = z.getnames()
+        return len([n for n in names if not n.endswith("/")])
+
+    elif ext == ".rar":
+        try:
+            import rarfile
+        except ImportError:
+            raise HTTPException(
+                status_code=400,
+                detail="服务器未安装 rarfile 库，无法解压 rar 文件，请改用 zip 格式",
+            )
+        if not shutil.which("unrar") and not shutil.which("7z"):
+            raise HTTPException(
+                status_code=400,
+                detail="服务器缺少 unrar/7z 工具，无法解压 rar 文件，请改用 zip 或 7z 格式",
+            )
+        with rarfile.RarFile(archive_path) as rf:
+            file_count = len([f for f in rf.namelist() if not f.endswith("/")])
+            rf.extractall(extract_path)
+        return file_count
+
+    raise HTTPException(status_code=400, detail=f"不支持的压缩格式: {ext}")
+
+
+def scan_report_files(directory: str):
+    """递归扫描目录收集所有文件，避免压缩包内子目录文件漏批。
+
+    返回 [(显示名, 真实路径)]，显示名保持单层文件名（重名自动加序号），
+    以维持批阅输出/前端打开链接的现有单层结构不变。
+    """
+    found = []
+    seen = set()
+    for root, _, files in os.walk(directory):
+        for f in sorted(files):
+            file_path = os.path.join(root, f)
+            display = f
+            if display in seen:
+                base, e = os.path.splitext(display)
+                i = 2
+                while f"{base}_{i}{e}" in seen:
+                    i += 1
+                display = f"{base}_{i}{e}"
+            seen.add(display)
+            found.append((display, file_path))
+    return found
+
+
 @app.post("/api/upload")
 async def upload_zip_file(
     request: Request,
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),
     current_user: Dict[str, Any] = Depends(get_regular_user),
 ):
-    """接收ZIP压缩文件，解压到student_reports目录（仅普通用户）"""
-    if not file.filename.endswith(".zip"):
-        raise HTTPException(status_code=400, detail="只支持上传ZIP格式的压缩文件")
+    """接收多个文件并上传到student_reports目录（仅普通用户）。
 
-    # 基于文件名创建目录，并包含用户ID
-    dir_name = os.path.splitext(file.filename)[0]
+    支持散文件（pdf/doc/docx，每个归入独立目录）与压缩包（zip/7z/rar，每个解压到独立目录）。
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="未接收到任何文件")
+
     user_id = current_user["id"]
-    extract_path = os.path.join("student_reports", str(user_id), dir_name)
-    os.makedirs(extract_path, exist_ok=True)
+    base_path = os.path.join("student_reports", str(user_id))
+    os.makedirs(base_path, exist_ok=True)
 
-    # 使用临时文件管理器创建临时文件
-    with temp_file(suffix=".zip", prefix="upload_") as temp_zip_path:
-        try:
-            # 保存上传的文件到临时位置
-            with open(temp_zip_path, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
+    results = []
+    total_file_count = 0
 
-            # 解压文件
-            with zipfile.ZipFile(temp_zip_path, "r") as zip_ref:
-                # 统计文件数量
-                file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
-                zip_ref.extractall(extract_path)
-
-            # 记录上传日志
-            log_manager.log_file_upload(
-                user_id=current_user["id"],
-                file_count=file_count,
-                ip_address=request.client.host,
-            )
-
-        except Exception as e:
-            # 清理
-            shutil.rmtree(extract_path, ignore_errors=True)
-            raise HTTPException(status_code=500, detail=f"文件处理失败: {str(e)}")
-        finally:
+    for file in files:
+        original_filename = file.filename or ""
+        if not original_filename:
             await file.close()
+            continue
 
-    return {"message": f"文件 '{file.filename}' 已成功上传并解压到 '{dir_name}' 目录"}
+        base_name = os.path.splitext(os.path.basename(original_filename))[0]
+        ext = os.path.splitext(original_filename)[1].lower()
+        dir_name = base_name or "unnamed"
+        extract_path = os.path.join(base_path, dir_name)
+
+        try:
+            with temp_file(suffix=ext or ".bin", prefix="upload_") as temp_path:
+                with open(temp_path, "wb") as buffer:
+                    shutil.copyfileobj(file.file, buffer)
+
+                if ext in UPLOAD_ARCHIVE_EXTENSIONS:
+                    os.makedirs(extract_path, exist_ok=True)
+                    file_count = _extract_archive(temp_path, extract_path)
+                    status_msg = f"文件 '{original_filename}' 已上传并解压到 '{dir_name}' 目录 ({file_count} 个文件)"
+                elif ext in UPLOAD_FILE_EXTENSIONS:
+                    os.makedirs(extract_path, exist_ok=True)
+                    shutil.move(temp_path, os.path.join(extract_path, os.path.basename(original_filename)))
+                    file_count = 1
+                    status_msg = f"文件 '{original_filename}' 已上传到 '{dir_name}' 目录"
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"不支持的文件格式: {ext}（支持 pdf、doc、docx，以及 zip/7z/rar 压缩包）",
+                    )
+
+                total_file_count += file_count
+                results.append({"filename": original_filename, "message": status_msg})
+                logger.info(f"用户 {current_user['username']} 上传了文件: {original_filename}")
+
+        except HTTPException:
+            shutil.rmtree(extract_path, ignore_errors=True)
+            await file.close()
+            raise
+        except Exception as e:
+            shutil.rmtree(extract_path, ignore_errors=True)
+            await file.close()
+            raise HTTPException(status_code=500, detail=f"文件 '{original_filename}' 处理失败: {str(e)}")
+
+        await file.close()
+
+    log_manager.log_file_upload(
+        user_id=user_id,
+        file_count=total_file_count,
+        ip_address=request.client.host,
+    )
+
+    return {"message": f"成功上传 {len(results)} 个文件", "results": results}
 
 
 class SingleReportModel(BaseModel):
@@ -2845,7 +2951,7 @@ async def abort_grading(
             return {"message": "未找到对应的批阅任务"}
 
 
-app.mount("/static", StaticFiles(directory="front"), name="static")
+app.mount("/", StaticFiles(directory="front", html=True), name="static")
 
 if __name__ == "__main__":
     import uvicorn

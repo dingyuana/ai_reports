@@ -3,58 +3,98 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>登录 - 实验报告自动批阅系统</title>
+    <title>登录 - AI实验报告批阅系统</title>
     <link rel="stylesheet" href="login.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
+    <!-- 背景动画 -->
+    <div class="background-animation"></div>
+    
     <div class="login-container">
         <div class="login-box">
             <div class="login-header">
-                <h1>实验报告自动批阅系统</h1>
-                <p>AI驱动的智能批阅解决方案</p>
+                <div class="logo">
+                    <i class="fas fa-brain"></i>
+                    <span>AI批阅系统</span>
+                </div>
+                <p>智能驱动的实验报告批阅解决方案</p>
             </div>
 
             <div class="tab-container">
                 <div class="tab-buttons">
-                    <button class="tab-btn active" data-tab="login">登录</button>
-                    <button class="tab-btn" data-tab="register">注册</button>
+                    <button class="tab-btn active" data-tab="login">
+                        <i class="fas fa-sign-in-alt"></i>
+                        登录
+                    </button>
+                    <button class="tab-btn" data-tab="register">
+                        <i class="fas fa-user-plus"></i>
+                        注册
+                    </button>
                 </div>
 
                 <!-- 登录表单 -->
                 <div id="login-tab" class="tab-pane active">
                     <form id="login-form">
                         <div class="form-group">
-                            <label for="login-username">用户名</label>
-                            <input type="text" id="login-username" name="username" required>
+                            <label for="login-username">
+                                <i class="fas fa-user"></i>
+                                用户名
+                            </label>
+                            <input type="text" id="login-username" name="username" required placeholder="请输入用户名">
                         </div>
                         <div class="form-group">
-                            <label for="login-password">密码</label>
-                            <input type="password" id="login-password" name="password" required>
+                            <label for="login-password">
+                                <i class="fas fa-lock"></i>
+                                密码
+                            </label>
+                            <input type="password" id="login-password" name="password" required placeholder="请输入密码">
                         </div>
-                        <button type="submit" class="submit-btn">登录</button>
+                        <button type="submit" class="submit-btn">
+                            <i class="fas fa-arrow-right"></i>
+                            登录
+                        </button>
                     </form>
+                    <div class="form-footer">
+                        <p>默认账户: <code>admin</code> / <code>admin123</code></p>
+                    </div>
                 </div>
 
                 <!-- 注册表单 -->
                 <div id="register-tab" class="tab-pane">
                     <form id="register-form">
                         <div class="form-group">
-                            <label for="register-username">用户名</label>
-                            <input type="text" id="register-username" name="username" required>
+                            <label for="register-username">
+                                <i class="fas fa-user"></i>
+                                用户名
+                            </label>
+                            <input type="text" id="register-username" name="username" required placeholder="请输入用户名">
                         </div>
                         <div class="form-group">
-                            <label for="register-email">邮箱（可选）</label>
-                            <input type="email" id="register-email" name="email">
+                            <label for="register-email">
+                                <i class="fas fa-envelope"></i>
+                                邮箱（可选）
+                            </label>
+                            <input type="email" id="register-email" name="email" placeholder="请输入邮箱">
                         </div>
                         <div class="form-group">
-                            <label for="register-password">密码</label>
-                            <input type="password" id="register-password" name="password" required>
+                            <label for="register-password">
+                                <i class="fas fa-lock"></i>
+                                密码
+                            </label>
+                            <input type="password" id="register-password" name="password" required placeholder="请输入密码">
                         </div>
                         <div class="form-group">
-                            <label for="register-confirm-password">确认密码</label>
-                            <input type="password" id="register-confirm-password" name="confirm_password" required>
+                            <label for="register-confirm-password">
+                                <i class="fas fa-lock"></i>
+                                确认密码
+                            </label>
+                            <input type="password" id="register-confirm-password" name="confirm_password" required placeholder="请再次输入密码">
                         </div>
-                        <button type="submit" class="submit-btn">注册</button>
+                        <button type="submit" class="submit-btn">
+                            <i class="fas fa-user-plus"></i>
+                            注册
+                        </button>
                     </form>
                 </div>
             </div>

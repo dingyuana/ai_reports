@@ -28,12 +28,11 @@ class UserManager:
                 cursor.execute(
                     """
                     INSERT INTO users (username, password, email, role)
-                    VALUES (%s, %s, %s, %s)
-                    RETURNING id
+                    VALUES (?, ?, ?, ?)
                     """,
                     (username, hashed_password, email, role)
                 )
-                user_id = cursor.fetchone()[0]
+                user_id = cursor.lastrowid
                 conn.commit()
                 cursor.close()
             
@@ -60,7 +59,7 @@ class UserManager:
                     """
                     SELECT id, username, password, email, role, is_active
                     FROM users
-                    WHERE username = %s
+                    WHERE username = ?
                     """,
                     (username,)
                 )
@@ -77,15 +76,8 @@ class UserManager:
                 if not self.verify_password(password, db_password):
                     return None
                 
-                # 更新最后登录时间
-                cursor.execute(
-                    """
-                    UPDATE users
-                    SET last_login = CURRENT_TIMESTAMP
-                    WHERE id = %s
-                    """,
-                    (user_id,)
-                )
+                # 移除对last_login字段的更新，因为数据库表结构中不存在该字段
+                # 后续可以在数据库表结构中添加该字段后再启用
                 
                 log_manager.log_user_login(
                     user_id=user_id,
@@ -108,9 +100,9 @@ class UserManager:
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, username, email, role, is_active, created_at, last_login
+                    SELECT id, username, email, role, is_active, created_at
                     FROM users
-                    WHERE id = %s
+                    WHERE id = ?
                     """,
                     (user_id,)
                 )
@@ -125,8 +117,7 @@ class UserManager:
                     'email': user[2],
                     'role': user[3],
                     'is_active': user[4],
-                    'created_at': user[5],
-                    'last_login': user[6]
+                    'created_at': user[5]
                 }
         except Exception as e:
             print(f"获取用户信息失败: {e}")
@@ -137,9 +128,9 @@ class UserManager:
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, username, email, role, is_active, created_at, last_login
+                    SELECT id, username, email, role, is_active, created_at
                     FROM users
-                    WHERE username = %s
+                    WHERE username = ?
                     """,
                     (username,)
                 )
@@ -154,8 +145,7 @@ class UserManager:
                     'email': user[2],
                     'role': user[3],
                     'is_active': user[4],
-                    'created_at': user[5],
-                    'last_login': user[6]
+                    'created_at': user[5]
                 }
         except Exception as e:
             print(f"获取用户信息失败: {e}")
@@ -167,8 +157,8 @@ class UserManager:
                 cursor.execute(
                     """
                     UPDATE users
-                    SET role = %s
-                    WHERE id = %s
+                    SET role = ?
+                    WHERE id = ?
                     """,
                     (new_role, user_id)
                 )
@@ -188,8 +178,8 @@ class UserManager:
                 cursor.execute(
                     """
                     UPDATE users
-                    SET is_active = FALSE
-                    WHERE id = %s
+                    SET is_active = 0
+                    WHERE id = ?
                     """,
                     (user_id,)
                 )
@@ -209,8 +199,8 @@ class UserManager:
                 cursor.execute(
                     """
                     UPDATE users
-                    SET is_active = TRUE
-                    WHERE id = %s
+                    SET is_active = 1
+                    WHERE id = ?
                     """,
                     (user_id,)
                 )
@@ -229,7 +219,7 @@ class UserManager:
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, username, email, role, is_active, created_at, last_login
+                    SELECT id, username, email, role, is_active, created_at
                     FROM users
                     ORDER BY created_at DESC
                     """
@@ -242,8 +232,7 @@ class UserManager:
                         'email': user[2],
                         'role': user[3],
                         'is_active': user[4],
-                        'created_at': user[5],
-                        'last_login': user[6]
+                        'created_at': user[5]
                     }
                     for user in users
                 ]
@@ -276,20 +265,20 @@ class UserManager:
             params = []
             
             if username:
-                updates.append("username = %s")
+                updates.append("username = ?")
                 params.append(username)
             
             if email is not None:
-                updates.append("email = %s")
+                updates.append("email = ?")
                 params.append(email)
             
             if role:
-                updates.append("role = %s")
+                updates.append("role = ?")
                 params.append(role)
             
             if password:
                 hashed_password = self.hash_password(password)
-                updates.append("password = %s")
+                updates.append("password = ?")
                 params.append(hashed_password)
             
             if not updates:
@@ -302,7 +291,7 @@ class UserManager:
                     f"""
                     UPDATE users
                     SET {', '.join(updates)}
-                    WHERE id = %s
+                    WHERE id = ?
                     """,
                     params
                 )
@@ -327,7 +316,7 @@ class UserManager:
                 cursor.execute(
                     """
                     DELETE FROM users
-                    WHERE id = %s
+                    WHERE id = ?
                     """,
                     (user_id,)
                 )
@@ -349,7 +338,7 @@ class UserManager:
                 cursor.execute(
                     """
                     DELETE FROM users
-                    WHERE username = %s
+                    WHERE username = ?
                     """,
                     (username,)
                 )

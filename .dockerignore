@@ -1,81 +1,45 @@
-# Git
-.git
-.gitignore
-
-# Docker
-Dockerfile
-docker-compose.yml
-.dockerignore
-
-# Python
-__pycache__
+__pycache__/
 *.pyc
 *.pyo
 *.pyd
 .Python
-env
-pip-log.txt
-pip-delete-this-directory.txt
-.tox
+.pytest_cache/
 .coverage
-.coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
+.git/
+.gitignore
+README.md
+Dockerfile
+.dockerignore
 *.log
-.git
-.mypy_cache
-.pytest_cache
-.hypothesis
-
-# Virtual environments
-venv/
-env/
-ENV/
-
-# IDE
-.vscode/
-.idea/
+*.sql
+.env
+.env.local
+.env.dev
 *.swp
 *.swo
 *~
-
-# OS
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# Project specific
-temp/
-*.tmp
-*.bak
-*.swp
 node_modules/
-
-# Documentation
-*.md
-docs/
-!REQUIREMENTS.md
-
-# Test files
-tests/
-test_*
-
-# Development files
-.env.local
-.env.development
-.env.test
-
-# Logs
-*.log
-logs/
-
-# Runtime data
-graded_reports/
-student_reports/
-output/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+venv/
+env/
+.pyenv/
+.tox/
+dist/
+build/
+*.egg-info/
+.coverage.xml
+htmlcov/
+.nyc_output/
+coverage/
+.nycrc
+.eslintrc.js
+babel.config.js
+jest.config.js
+.travis.yml
+.circleci/
+.github/
+secrets/
