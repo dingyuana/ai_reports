@@ -6,6 +6,10 @@ from log_manager import log_manager
 class UserManager:
     def __init__(self):
         pass
+
+    @staticmethod
+    def normalize_role(role: str) -> str:
+        return "teacher" if role == "user" else role
     
     def hash_password(self, password: str) -> str:
         return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -18,9 +22,10 @@ class UserManager:
         username: str,
         password: str,
         email: Optional[str] = None,
-        role: str = 'user'
+        role: str = 'teacher'
     ) -> Optional[int]:
         try:
+            role = self.normalize_role(role)
             hashed_password = self.hash_password(password)
             from database import get_db_connection
             with get_db_connection() as conn:
@@ -153,6 +158,7 @@ class UserManager:
     
     def update_user_role(self, user_id: int, new_role: str) -> bool:
         try:
+            new_role = self.normalize_role(new_role)
             with get_db_cursor() as cursor:
                 cursor.execute(
                     """
@@ -274,7 +280,7 @@ class UserManager:
             
             if role:
                 updates.append("role = ?")
-                params.append(role)
+                params.append(self.normalize_role(role))
             
             if password:
                 hashed_password = self.hash_password(password)

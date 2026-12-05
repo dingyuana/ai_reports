@@ -3,16 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>后台管理 - 实验报告自动批阅系统</title>
+    <title>数据统计 - 实验报告批阅系统</title>
     <link rel="stylesheet" href="admin.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body>
     <div class="admin-container">
         <header>
-            <h1>后台管理</h1>
+            <h1>数据统计</h1>
             <div class="header-controls">
-                <a href="/index.html" class="button small-button">返回主页</a>
+                <a href="/index.html" class="button small-button secondary">返回主页</a>
                 <a href="/admin_users.html" class="button small-button">用户管理</a>
                 <a href="/admin_logs.html" class="button small-button">日志管理</a>
                 <button id="logout-btn" class="button small-button secondary">退出登录</button>
@@ -22,28 +23,28 @@
         <main>
             <div class="stats-overview">
                 <div class="stat-card">
-                    <div class="stat-icon users-icon">👥</div>
+                    <div class="stat-icon users-icon"><i class="fas fa-users"></i></div>
                     <div class="stat-content">
                         <div class="stat-label">总用户数</div>
                         <div class="stat-value" id="total-users">-</div>
                     </div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon active-users-icon">🟢</div>
+                    <div class="stat-icon active-users-icon"><i class="fas fa-user-check"></i></div>
                     <div class="stat-content">
                         <div class="stat-label">今日活跃用户</div>
                         <div class="stat-value" id="active-users-today">-</div>
                     </div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon logs-icon">📝</div>
+                    <div class="stat-icon logs-icon"><i class="fas fa-pen-to-square"></i></div>
                     <div class="stat-content">
                         <div class="stat-label">今日日志</div>
                         <div class="stat-value" id="today-logs">-</div>
                     </div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon total-logs-icon">📊</div>
+                    <div class="stat-icon total-logs-icon"><i class="fas fa-chart-column"></i></div>
                     <div class="stat-content">
                         <div class="stat-label">总日志数</div>
                         <div class="stat-value" id="total-logs">-</div>

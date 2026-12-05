@@ -116,8 +116,8 @@ async def get_super_admin_user(
 async def get_regular_user(
     current_user: Dict[str, Any] = Depends(get_current_active_user),
 ):
-    if current_user["role"] != "user":
-        raise HTTPException(status_code=403, detail="只有普通用户可以使用系统功能")
+    if current_user["role"] not in ("teacher", "user"):
+        raise HTTPException(status_code=403, detail="只有教师可以使用系统功能")
     return current_user
 
 
@@ -133,7 +133,7 @@ async def register(user_data: UserRegister):
         username=user_data.username,
         password=user_data.password,
         email=user_data.email,
-        role="user",
+        role="teacher",
     )
 
     if user_id is None:

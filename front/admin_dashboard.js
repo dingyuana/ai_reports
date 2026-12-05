@@ -2,6 +2,19 @@ const API_BASE_URL = '/api';
 
 let charts = {};
 
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+const roleLabels = {
+    teacher: '教师',
+    user: '教师',
+    admin: '管理员',
+    super_admin: '系统管理员'
+};
+
 async function fetchWithAuth(url, options = {}) {
     const token = localStorage.getItem('access_token');
     if (!token) {
@@ -308,7 +321,7 @@ async function loadUserWorkStats() {
                 row.innerHTML = `
                     <td>${escapeHtml(user.username)}</td>
                     <td>${escapeHtml(user.email || '-')}</td>
-                    <td><span class="role-badge ${escapeHtml(user.role)}">${escapeHtml(user.role)}</span></td>
+                    <td><span class="role-badge ${escapeHtml(user.role)}">${escapeHtml(roleLabels[user.role] || user.role)}</span></td>
                     <td>${escapeHtml(user.upload_count || 0)}</td>
                     <td>${escapeHtml(user.download_count || 0)}</td>
                     <td>${escapeHtml(user.grade_count || 0)}</td>

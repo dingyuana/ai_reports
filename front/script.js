@@ -20,11 +20,12 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // 设置角色标签
     const roleMap = {
-        'user': '普通用户',
+        'teacher': '教师',
+        'user': '教师',
         'admin': '管理员',
-        'super_admin': '超级管理员'
+        'super_admin': '系统管理员'
     };
-    roleTagEl.textContent = roleMap[userInfo.role] || '用户';
+    roleTagEl.textContent = roleMap[userInfo.role] || '教师';
     
     // 根据角色控制界面显示
     if (userInfo.role === 'admin' || userInfo.role === 'super_admin') {
@@ -37,25 +38,25 @@ document.addEventListener('DOMContentLoaded', () => {
         // 添加管理入口
         const mainContent = document.querySelector('.main-content');
         mainContent.innerHTML = `
-            <div class="panel admin-panel" style="grid-column: span 3;">
+            <div class="panel admin-panel">
                 <div class="panel-header">
                     <div class="panel-title">
                         <i class="fas fa-users"></i>
                         <h2>管理功能</h2>
                     </div>
                 </div>
-                <div class="admin-menu" style="flex: 1; display: flex; flex-direction: column; padding: 1rem; gap: 0.5rem;">
-                    <a href="/admin_users.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
-                        <span class="icon" style="font-size: 1.5rem;">👥</span>
-                        <span style="font-size: 1rem; font-weight: 500;">用户管理</span>
+                <div class="admin-menu">
+                    <a href="/admin_users.html" class="admin-menu-item">
+                        <i class="fas fa-users icon"></i>
+                        <span>用户管理</span>
                     </a>
-                    <a href="/admin_dashboard.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
-                        <span class="icon" style="font-size: 1.5rem;">📊</span>
-                        <span style="font-size: 1rem; font-weight: 500;">数据统计</span>
+                    <a href="/admin_dashboard.html" class="admin-menu-item">
+                        <i class="fas fa-chart-line icon"></i>
+                        <span>数据统计</span>
                     </a>
-                    <a href="/admin_logs.html" class="admin-menu-item" style="display: flex; align-items: center; gap: 0.75rem; padding: 1rem; background: rgba(0, 212, 255, 0.1); border-radius: 12px; color: white; text-decoration: none; transition: all 0.3s;">
-                        <span class="icon" style="font-size: 1.5rem;">📋</span>
-                        <span style="font-size: 1rem; font-weight: 500;">日志管理</span>
+                    <a href="/admin_logs.html" class="admin-menu-item">
+                        <i class="fas fa-clipboard-list icon"></i>
+                        <span>日志管理</span>
                     </a>
                 </div>
             </div>

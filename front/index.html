@@ -3,23 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI实验报告批阅系统</title>
+    <title>实验报告批阅系统</title>
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
-    <!-- 背景动画 -->
-    <div class="background-animation"></div>
-    
     <div class="container">
         <!-- 顶部导航栏 -->
         <nav class="navbar">
             <div class="navbar-brand">
                 <div class="logo">
-                    <i class="fas fa-brain"></i>
-                    <span>AI批阅系统</span>
+                    <i class="fas fa-graduation-cap"></i>
+                    <span>实验报告批阅系统</span>
                 </div>
             </div>
             
@@ -30,18 +27,9 @@
                         <span>模型选择:</span>
                     </label>
                     <select id="model-select" class="model-dropdown">
-                        <option value="thudm/glm-z1-9b-0414" selected>
-                            <span class="model-icon">🧠</span>
-                            GLM-Z1-9B
-                        </option>
-                        <option value="GLM-4-Flash">
-                            <span class="model-icon">⚡</span>
-                            GLM-4-Flash
-                        </option>
-                        <option value="qwen/qwen3-8b">
-                            <span class="model-icon">💡</span>
-                            Qwen3-8B
-                        </option>
+                        <option value="thudm/glm-z1-9b-0414" selected>GLM-Z1-9B</option>
+                        <option value="GLM-4-Flash">GLM-4-Flash</option>
+                        <option value="qwen/qwen3-8b">Qwen3-8B</option>
                     </select>
                 </div>
                 <div class="criteria-selector">

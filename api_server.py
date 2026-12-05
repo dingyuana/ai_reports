@@ -281,8 +281,8 @@ async def get_super_admin_user(
 async def get_regular_user(
     current_user: Dict[str, Any] = Depends(get_current_active_user),
 ):
-    if current_user["role"] != "user":
-        raise HTTPException(status_code=403, detail="只有普通用户可以使用系统功能")
+    if current_user["role"] not in ("teacher", "user"):
+        raise HTTPException(status_code=403, detail="只有教师可以使用系统功能")
     return current_user
 
 
@@ -298,7 +298,7 @@ async def register(user_data: UserRegister):
         username=user_data.username,
         password=user_data.password,
         email=user_data.email,
-        role="user",
+        role="teacher",
     )
 
     if user_id is None:
@@ -357,7 +357,7 @@ async def update_user_role(
     current_user: Dict[str, Any] = Depends(get_super_admin_user),
 ):
     """更新用户角色（仅超级管理员）"""
-    if new_role not in ["user", "admin", "super_admin"]:
+    if new_role not in ["teacher", "user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
     success = user_manager.update_user_role(user_id, new_role)
@@ -447,12 +447,12 @@ async def admin_create_user(
     username = user_data.get("username")
     password = user_data.get("password")
     email = user_data.get("email")
-    role = user_data.get("role", "user")
+    role = user_data.get("role", "teacher")
 
     if not username or not password:
         raise HTTPException(status_code=400, detail="用户名和密码不能为空")
 
-    if role not in ["user", "admin", "super_admin"]:
+    if role not in ["teacher", "user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
     if role in ("admin", "super_admin") and current_user["role"] != "super_admin":
@@ -489,7 +489,7 @@ async def admin_update_user(
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
 
-    if role and role not in ["user", "admin", "super_admin"]:
+    if role and role not in ["teacher", "user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
     if user["role"] == "super_admin" and current_user["role"] != "super_admin":

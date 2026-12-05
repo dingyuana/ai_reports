@@ -44,7 +44,7 @@ def init_database():
                 username TEXT NOT NULL UNIQUE,
                 password TEXT NOT NULL,
                 email TEXT,
-                role TEXT NOT NULL DEFAULT 'user',
+                role TEXT NOT NULL DEFAULT 'teacher',
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_login TEXT
@@ -64,6 +64,8 @@ def init_database():
                 FOREIGN KEY (user_id) REFERENCES users (id)
             )
         ''')
+
+        cursor.execute("UPDATE users SET role = 'teacher' WHERE role = 'user'")
 
         # 兼容旧库：logs 表可能没有 user_agent 列
         cursor.execute("PRAGMA table_info(logs)")

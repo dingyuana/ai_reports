@@ -23,6 +23,15 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
     }
 
+    const superAdminRoleOption = document.getElementById('role-super-admin');
+    const adminRoleOption = document.getElementById('role-admin');
+    if (userInfo.role === 'super_admin') {
+        if (superAdminRoleOption) superAdminRoleOption.hidden = false;
+    } else {
+        if (superAdminRoleOption) superAdminRoleOption.disabled = true;
+        if (adminRoleOption) adminRoleOption.disabled = true;
+    }
+
     // 获取DOM元素
     const usersTableBody = document.getElementById('users-table-body');
     const loadingEl = document.getElementById('loading');
@@ -100,9 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const roleMap = {
-            'user': '普通用户',
+            'teacher': '教师',
+            'user': '教师',
             'admin': '管理员',
-            'super_admin': '超级管理员'
+            'super_admin': '系统管理员'
         };
 
         userList.forEach(user => {
@@ -170,6 +180,10 @@ document.addEventListener('DOMContentLoaded', () => {
     async function openEditModal(userId) {
         const user = users.find(u => u.id === userId);
         if (!user) return;
+        if (user.role === 'super_admin' && userInfo.role !== 'super_admin') {
+            alert('只有超级管理员可以编辑系统管理员');
+            return;
+        }
 
         modalTitle.textContent = '编辑用户';
         document.getElementById('user-id').value = user.id;
