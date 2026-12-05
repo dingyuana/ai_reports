@@ -32,6 +32,10 @@ def init_database():
     try:
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA synchronous=NORMAL")
         
         # 创建用户表
         cursor.execute('''
@@ -118,6 +122,16 @@ def init_database():
             )
         ''')
         
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_templates_user_id ON templates (user_id)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_user_configs_user_id ON user_configs (user_id)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_grading_criteria_user_id ON grading_criteria (user_id)"
+        )
+
         # 检查是否存在管理员账户
         cursor.execute("SELECT 1 FROM users WHERE username = 'admin'")
         admin_exists = cursor.fetchone()
@@ -155,6 +169,8 @@ def get_db_connection():
     try:
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA foreign_keys=ON")
         yield conn
     except Exception as e:
         if conn:

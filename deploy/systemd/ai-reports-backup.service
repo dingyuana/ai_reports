@@ -1,0 +1,19 @@
+[Unit]
+Description=AI Reports runtime backup
+After=network.target
+
+[Service]
+Type=oneshot
+User=ai_reports
+Group=ai_reports
+WorkingDirectory=/data/disk/ai_reports
+Environment=APP_DIR=/data/disk/ai_reports
+Environment=BACKUP_DIR=/data/disk/ai_reports_backups/runtime
+ExecStart=/data/disk/ai_reports/scripts/backup_runtime.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/data/disk/ai_reports/data /data/disk/ai_reports_backups/runtime

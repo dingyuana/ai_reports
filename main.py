@@ -1,15 +1,11 @@
 import logging
-from config import LOG_CONFIG
+from config import API_CONFIG, LOG_CONFIG, OUTPUT_DIR, REPORTS_DIR
+from grading_system import GradingSystem
 
-# 配置日志
 logging.basicConfig(**LOG_CONFIG)
 logger = logging.getLogger(__name__)
 
-# 从新的api模块导入FastAPI应用
-from api import api_app
-
-# 导出FastAPI应用，用于uvicorn启动
-report = api_app
+from api_server import app as report
 
 
 def main():

@@ -2,9 +2,10 @@ name: Docker Build and Test
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ master ]
   pull_request:
-    branches: [ main ]
+    branches: [ master ]
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
@@ -21,7 +22,7 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v4
       with:
-        python-version: '3.9'
+        python-version: '3.11'
     
     - name: Install dependencies
       run: |
@@ -86,7 +87,7 @@ jobs:
     
     - name: Upload Trivy scan results
       if: github.event_name != 'pull_request'
-      uses: github/codeql-action/upload-sarif@v2
+      uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: 'trivy-results.sarif'
 
@@ -133,7 +134,7 @@ jobs:
     
     - name: Upload logs
       if: failure()
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v4
       with:
         name: docker-logs
         path: docker-logs.txt
@@ -147,7 +148,7 @@ jobs:
   deploy-staging:
     runs-on: ubuntu-latest
     needs: [build, integration-test]
-    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch'
     environment: staging
     
     steps:
@@ -172,7 +173,7 @@ jobs:
   deploy-production:
     runs-on: ubuntu-latest
     needs: [build, integration-test]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
     environment: production
     
     steps:

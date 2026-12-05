@@ -34,7 +34,7 @@
 
 3. **启动应用**
    ```bash
-   uv run uvicorn main:report --host 0.0.0.0 --port 8000
+   uv run uvicorn api_server:app --host 0.0.0.0 --port 8000
    ```
 
 4. **使用 uv 管理项目**
@@ -300,7 +300,7 @@ chmod +x scripts/setup_with_uv.sh
 1. **开发模式启动（使用 uv）**
    ```bash
    # 确保虚拟环境已激活且依赖已安装
-   uv run uvicorn main:report --host 0.0.0.0 --port 8000
+   uv run uvicorn api_server:app --host 0.0.0.0 --port 8000
    # 或
    uv run uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
    ```
@@ -308,7 +308,7 @@ chmod +x scripts/setup_with_uv.sh
 2. **开发模式启动（使用传统 pip）**
    ```bash
    # 激活虚拟环境后
-   uvicorn main:report --host 0.0.0.0 --port 8000
+   uvicorn api_server:app --host 0.0.0.0 --port 8000
    # 或
    uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
    ```

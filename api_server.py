@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from grading_system import GradingSystem
-from config import API_CONFIG
+from config import API_CONFIG, AI_MAX_CONTENT_CHARS
 
 # Import temporary file manager
 from utils.temp_file_manager import temp_manager, temp_file, temp_dir
@@ -1213,6 +1213,20 @@ def process_single_file(
             # 获取用户特定的评分标准（包含分数范围）
             user_criteria = config_manager.get_criteria_with_score_range(user_id)
 
+            report_content = content[:AI_MAX_CONTENT_CHARS]
+            truncation_note = ""
+            if len(content) > AI_MAX_CONTENT_CHARS:
+                truncation_note = (
+                    f"\n\n[报告原文共 {len(content)} 字，因模型上下文限制"
+                    f"仅发送前 {AI_MAX_CONTENT_CHARS} 字。]"
+                )
+                logger.warning(
+                    "报告 %s 长度 %s 字，超过 AI_MAX_CONTENT_CHARS=%s，已截断",
+                    filename,
+                    len(content),
+                    AI_MAX_CONTENT_CHARS,
+                )
+
             prompt = f"""
         作为一个大学资深老师
         请根据以下标准评估实验报告的质量：
@@ -1221,7 +1235,7 @@ def process_single_file(
         ---
 
         报告内容：
-        {content[:4000]}  # 限制内容长度以避免超过模型限制
+        {report_content}{truncation_note}
 
         请给出评估结果，格式为JSON:
         {{

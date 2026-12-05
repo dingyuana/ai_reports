@@ -45,6 +45,7 @@ SECRET_KEY = get_env_var("SECRET_KEY", required=True)
 MAX_FILE_SIZE = int(get_env_var("MAX_FILE_SIZE", "104857600"))  # 100MB
 AI_TIMEOUT = int(get_env_var("AI_TIMEOUT", "120"))  # 增加到120秒
 MAX_RETRIES = int(get_env_var("MAX_RETRIES", "3"))
+AI_MAX_CONTENT_CHARS = int(get_env_var("AI_MAX_CONTENT_CHARS", "30000"))
 
 # 导入secrets管理器
 try:

@@ -1,0 +1,10 @@
+/data/disk/ai_reports/logs/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0640 ai_reports ai_reports
+}
