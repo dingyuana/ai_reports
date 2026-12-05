@@ -53,10 +53,7 @@ CREATE INDEX IF NOT EXISTS idx_grading_records_user_id ON grading_records(user_i
 CREATE INDEX IF NOT EXISTS idx_grading_records_created_at ON grading_records(created_at);
 CREATE INDEX IF NOT EXISTS idx_user_configs_user_id ON user_configs(user_id);
 
--- 插入默认超级管理员账户（密码为 admin123，实际应用中应该使用哈希密码）
-INSERT INTO users (username, password, email, role) 
-VALUES ('admin', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYzW5W5W5W5', 'admin@example.com', 'super_admin')
-ON CONFLICT (username) DO NOTHING;
+-- 默认管理员由应用启动时通过 ADMIN_PASSWORD 创建，禁止在 SQL 中写入默认口令。
 
 -- 创建更新时间戳的触发器函数
 CREATE OR REPLACE FUNCTION update_updated_at_column()

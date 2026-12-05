@@ -6,6 +6,7 @@ import time
 import threading
 import httpx
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import unquote
 from fastapi import (
     FastAPI,
@@ -35,8 +36,17 @@ from grade_single_student import grade_single_student
 from fastapi.staticfiles import StaticFiles
 import shutil
 import zipfile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
+
+from utils.request_utils import get_client_ip
+from utils.safe_paths import (
+    safe_archive_member,
+    safe_child,
+    safe_join,
+    safe_zip_basename,
+    validate_archive_members,
+)
 
 # 导入数据库和用户管理模块
 from database import init_db_pool, close_db_pool, init_database, get_db_cursor
@@ -299,9 +309,18 @@ async def register(user_data: UserRegister):
 
 
 @app.post("/api/auth/login", response_model=Token)
-async def login(username: str = Form(...), password: str = Form(...)):
+async def login(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+):
     """用户登录"""
-    user = user_manager.authenticate_user(username=username, password=password)
+    user = user_manager.authenticate_user(
+        username=username,
+        password=password,
+        ip_address=get_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
 
     if not user:
         raise HTTPException(
@@ -436,6 +455,9 @@ async def admin_create_user(
     if role not in ["user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
+    if role in ("admin", "super_admin") and current_user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="只有超级管理员可以创建管理员账户")
+
     existing_user = user_manager.get_user_by_username(username)
     if existing_user:
         raise HTTPException(status_code=400, detail="用户名已存在")
@@ -470,8 +492,14 @@ async def admin_update_user(
     if role and role not in ["user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
-    if role and current_user["role"] != "super_admin":
+    if user["role"] == "super_admin" and current_user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="不能修改超级管理员账户")
+
+    if role and role != user["role"] and current_user["role"] != "super_admin":
         raise HTTPException(status_code=403, detail="只有超级管理员可以修改角色")
+
+    if user_id == current_user["id"] and role and role != current_user["role"]:
+        raise HTTPException(status_code=400, detail="不能修改自己的角色")
 
     success = user_manager.update_user(
         user_id=user_id, username=username, email=email, role=role, password=password
@@ -498,6 +526,9 @@ async def admin_delete_user(
 
     if user["role"] == "super_admin" and current_user["role"] != "super_admin":
         raise HTTPException(status_code=403, detail="不能删除超级管理员")
+
+    if user["role"] == "admin" and current_user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="只有超级管理员可以删除管理员账户")
 
     success = user_manager.delete_user(user_id)
     if not success:
@@ -530,22 +561,22 @@ async def admin_get_logs(
             params = []
 
             if action:
-                query += " AND l.action = %s"
+                query += " AND l.action = ?"
                 params.append(action)
 
             if user_id:
-                query += " AND l.user_id = %s"
+                query += " AND l.user_id = ?"
                 params.append(user_id)
 
             if date:
-                query += " AND DATE(l.created_at) = %s"
+                query += " AND DATE(l.created_at) = ?"
                 params.append(date)
 
             if search:
-                query += " AND (l.details ILIKE %s OR u.username ILIKE %s)"
+                query += " AND (l.details LIKE ? OR u.username LIKE ?)"
                 params.extend([f"%{search}%", f"%{search}%"])
 
-            query += " ORDER BY l.created_at DESC LIMIT %s OFFSET %s"
+            query += " ORDER BY l.created_at DESC LIMIT ? OFFSET ?"
             params.extend([page_size, offset])
 
             cursor.execute(query, params)
@@ -560,19 +591,19 @@ async def admin_get_logs(
             count_params = []
 
             if action:
-                count_query += " AND l.action = %s"
+                count_query += " AND l.action = ?"
                 count_params.append(action)
 
             if user_id:
-                count_query += " AND l.user_id = %s"
+                count_query += " AND l.user_id = ?"
                 count_params.append(user_id)
 
             if date:
-                count_query += " AND DATE(l.created_at) = %s"
+                count_query += " AND DATE(l.created_at) = ?"
                 count_params.append(date)
 
             if search:
-                count_query += " AND (l.details ILIKE %s OR u.username ILIKE %s)"
+                count_query += " AND (l.details LIKE ? OR u.username LIKE ?)"
                 count_params.extend([f"%{search}%", f"%{search}%"])
 
             cursor.execute(count_query, count_params)
@@ -652,30 +683,29 @@ async def download_graded_directory(
 ):
     """压缩指定的已批阅目录并提供下载（仅普通用户）"""
     user_id = current_user["id"]
-    target_dir = os.path.join("graded_reports", str(user_id), directory)
-    if not os.path.isdir(target_dir):
+    target_dir = safe_join(GRADED_DIR, str(user_id), directory)
+    if not target_dir.is_dir():
         raise HTTPException(status_code=404, detail="目录未找到")
 
-    # 临时zip文件路径
     temp_dir = "temp"
     os.makedirs(temp_dir, exist_ok=True)
-    # make_archive会自动添加.zip后缀，所以我们提供基础名
-    base_zip_name = os.path.join(temp_dir, f"{user_id}_{directory}")
-    zip_path = shutil.make_archive(base_zip_name, "zip", target_dir)
+    safe_name = safe_zip_basename(directory)
+    base_zip_name = os.path.join(temp_dir, f"{user_id}_{safe_name}")
+    zip_path = shutil.make_archive(base_zip_name, "zip", str(target_dir))
 
     def cleanup():
-        os.remove(zip_path)
+        if os.path.exists(zip_path):
+            os.remove(zip_path)
 
-    # 记录下载日志
     log_manager.log_file_download(
         user_id=current_user["id"],
-        file_name=f"{directory}_graded.zip",
-        ip_address=request.client.host,
+        file_name=f"{safe_name}_graded.zip",
+        ip_address=get_client_ip(request),
     )
 
     return FileResponse(
         path=zip_path,
-        filename=f"{directory}_graded.zip",
+        filename=f"{safe_name}_graded.zip",
         media_type="application/zip",
         background=BackgroundTask(cleanup),
     )
@@ -816,7 +846,9 @@ async def invoke_ark_model(
                     "thudm/glm-z1-9b-0414",
                     "qwen/qwen3-8b",
                 ]:
-                    API_KEY = "sk-kmqzqvmpwqhdxanpafbkytnfrdstifwgdvcglzrjkolyhzsq"
+                    API_KEY = os.getenv("AI_API_KEY", "")
+                    if not API_KEY:
+                        raise Exception("未配置 AI_API_KEY")
                     API_URL = "https://api.siliconflow.cn/v1/chat/completions"
 
                     payload = {
@@ -1271,77 +1303,37 @@ def process_single_file(
 
                 if response is None:
                     evaluation = {
-                        "score": 50,
-                        "is_qualified": True,
-                        "comments": "无法获取AI评估，使用默认评估",
-                        "reasons": ["AI评估失败，已重试20次"],
+                        "score": 0,
+                        "is_qualified": False,
+                        "comments": "AI评估失败，需人工复核",
+                        "reasons": ["AI服务不可用或超时"],
                         "ai_failed": True,
                     }
                 else:
                     try:
-                        # 尝试直接解析JSON
                         evaluation = json.loads(response)
-                    except json.JSONDecodeError:
-                        print(f"无法解析AI模型响应为JSON: {response}")
-                        # 尝试提取文本中的关键信息
+                        if not isinstance(evaluation, dict):
+                            raise ValueError("AI响应不是JSON对象")
                         try:
-                            # 简单的规则匹配，提取分数和评语
-                            import re
-
-                            # 尝试从响应中提取分数
-                            score_match = re.search(
-                                r'"score"\s*:\s*(\d+)', response
-                            ) or re.search(r"分数[:：]\s*(\d+)", response)
-                            score = (
-                                int(score_match.group(1)) if score_match else 75
-                            )  # 默认分数
-
-                            # 尝试从响应中提取评语
-                            comments_match = re.search(
-                                r'"comments"\s*:\s*"([^"]+)"', response
-                            ) or re.search(r"评语[:：]\s*([^\n]+)", response)
-                            comments = (
-                                comments_match.group(1)
-                                if comments_match
-                                else "AI评估通过，整体表现良好。"
-                            )  # 默认评语
-
-                            # 尝试从响应中提取合格状态
-                            is_qualified = True
-                            if "不合格" in response or "不通过" in response:
-                                is_qualified = False
-
-                            # 尝试从响应中提取原因
-                            reasons = []
-                            reasons_match = re.search(
-                                r'"reasons"\s*:\s*\[([^\]]+)\]', response
-                            )
-                            if reasons_match:
-                                reasons_str = reasons_match.group(1)
-                                reasons = [
-                                    reason.strip(' "')
-                                    for reason in reasons_str.split(",")
-                                ]
-                            elif not is_qualified:
-                                reasons = ["AI评估不通过"]
-
-                            # 构建评估结果
-                            evaluation = {
-                                "score": score,
-                                "is_qualified": is_qualified,
-                                "comments": comments,
-                                "reasons": reasons,
-                            }
-                            print(f"使用提取的评估结果: {evaluation}")
-                        except Exception as e:
-                            print(f"提取AI评估结果失败: {e}")
-                            # 如果提取也失败，使用默认评估
-                            evaluation = {
-                                "score": 75,
-                                "is_qualified": True,
-                                "comments": "AI评估通过，整体表现良好。",
-                                "reasons": [],
-                            }
+                            score_value = float(evaluation.get("score", 0))
+                        except (TypeError, ValueError):
+                            score_value = 0
+                        evaluation["score"] = max(0, min(100, score_value))
+                        if evaluation.get("is_qualified") is not True:
+                            evaluation["is_qualified"] = False
+                        if not evaluation.get("comments"):
+                            evaluation["comments"] = "AI未提供评语，需人工复核"
+                        if not isinstance(evaluation.get("reasons"), list):
+                            evaluation["reasons"] = []
+                    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                        print(f"无法解析AI模型响应为JSON: {response} ({exc})")
+                        evaluation = {
+                            "score": 0,
+                            "is_qualified": False,
+                            "comments": "AI返回格式异常，需人工复核",
+                            "reasons": ["无法解析AI响应"],
+                            "ai_failed": True,
+                        }
 
             # 获取评估结果
             score = evaluation.get("score", 0)
@@ -1501,7 +1493,7 @@ def process_single_file(
                 "filename": filename,
                 "type": "PDF" if ext == ".pdf" else "Word",
                 "content": content[:5000],
-                "status": "合格" if is_qualified else "不合格",
+                "status": "待复核" if ai_failed else ("合格" if is_qualified else "不合格"),
                 "score": score,
                 "comments": comments,
                 "size": os.path.getsize(file_path),
@@ -1552,7 +1544,7 @@ async def annotate_report(
         decoded_directory = unquote(scan_model.directory)
         print(f"解码后的目录名称: {decoded_directory}")
         user_id = current_user["id"]
-        scan_path = os.path.join("student_reports", str(user_id), decoded_directory)
+        scan_path = str(safe_join("student_reports", str(user_id), decoded_directory))
 
         # 检查目录是否存在
         if not os.path.exists(scan_path):
@@ -1573,14 +1565,14 @@ async def annotate_report(
             documents_content = []
             failed_reports = []
 
-            # 提前创建graded_reports_dir目录，用于存储临时文件
-            graded_reports_dir = os.path.join(
-                GRADED_DIR, str(user_id), decoded_directory
+            graded_reports_dir = str(
+                safe_join(GRADED_DIR, str(user_id), decoded_directory)
             )
             os.makedirs(graded_reports_dir, exist_ok=True)
 
-            # 创建输出子目录
-            output_subdir = os.path.join(OUTPUT_DIR, str(user_id), decoded_directory)
+            output_subdir = str(
+                safe_join(OUTPUT_DIR, str(user_id), decoded_directory)
+            )
             os.makedirs(output_subdir, exist_ok=True)
 
             # 创建线程锁，用于CSV文件写入的线程安全
@@ -1596,7 +1588,7 @@ async def annotate_report(
                 directory_name=decoded_directory,
                 file_count=len(files_to_process),
                 model_used=scan_model.selected_model,
-                ip_address=request.client.host,
+                ip_address=get_client_ip(request),
             )
 
             from concurrent.futures import as_completed, wait, FIRST_COMPLETED
@@ -2033,7 +2025,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
 
     if ext == ".zip":
         with zipfile.ZipFile(archive_path, "r") as zip_ref:
-            file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
+            names = zip_ref.namelist()
+            validate_archive_members(names)
+            file_count = len([f for f in names if not f.endswith("/")])
             zip_ref.extractall(extract_path)
         return file_count
 
@@ -2046,8 +2040,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
                 detail="服务器未安装 py7zr 库，无法解压 7z 文件，请改用 zip 格式",
             )
         with py7zr.SevenZipFile(archive_path, mode="r") as z:
-            z.extractall(extract_path)
             names = z.getnames()
+            validate_archive_members(names)
+            z.extractall(extract_path)
         return len([n for n in names if not n.endswith("/")])
 
     elif ext == ".rar":
@@ -2064,7 +2059,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
                 detail="服务器缺少 unrar/7z 工具，无法解压 rar 文件，请改用 zip 或 7z 格式",
             )
         with rarfile.RarFile(archive_path) as rf:
-            file_count = len([f for f in rf.namelist() if not f.endswith("/")])
+            names = rf.namelist()
+            validate_archive_members(names)
+            file_count = len([f for f in names if not f.endswith("/")])
             rf.extractall(extract_path)
         return file_count
 
@@ -2133,16 +2130,24 @@ async def upload_zip_file(
         if is_dir_upload:
             rel = (rel_paths[i] or "").replace("\\", "/")
             rel_parts = [p for p in rel.split("/") if p]
-            dir_name = rel_parts[0] if rel_parts else "unnamed"
-            sub_dir = os.path.join(*rel_parts[1:-1]) if len(rel_parts) > 2 else ""
-            dest_name = rel_parts[-1] if rel_parts else original_filename
+            if not rel_parts:
+                await file.close()
+                raise HTTPException(status_code=400, detail="非法上传路径")
+            dir_name = safe_child(base_path, rel_parts[0]).name
+            sub_parts = rel_parts[1:-1]
+            dest_name = safe_child(base_path, rel_parts[-1]).name
         else:
-            dir_name = os.path.splitext(os.path.basename(original_filename))[0] or "unnamed"
-            sub_dir = ""
-            dest_name = os.path.basename(original_filename)
+            dir_name = safe_child(
+                base_path,
+                os.path.splitext(os.path.basename(original_filename))[0] or "unnamed",
+            ).name
+            sub_parts = []
+            dest_name = safe_child(base_path, os.path.basename(original_filename)).name
 
-        extract_path = os.path.join(base_path, dir_name)
-        file_target_dir = os.path.join(extract_path, sub_dir) if sub_dir else extract_path
+        extract_path = safe_child(base_path, dir_name)
+        file_target_dir = (
+            safe_join(extract_path, *sub_parts) if sub_parts else extract_path
+        )
 
         try:
             with temp_file(suffix=ext or ".bin", prefix="upload_") as temp_path:
@@ -2151,11 +2156,11 @@ async def upload_zip_file(
 
                 if ext in UPLOAD_ARCHIVE_EXTENSIONS:
                     os.makedirs(file_target_dir, exist_ok=True)
-                    file_count = _extract_archive(temp_path, file_target_dir)
+                    file_count = _extract_archive(temp_path, str(file_target_dir))
                     status_msg = f"文件 '{original_filename}' 已上传并解压到 '{dir_name}' 目录 ({file_count} 个文件)"
                 elif ext in UPLOAD_FILE_EXTENSIONS:
                     os.makedirs(file_target_dir, exist_ok=True)
-                    shutil.move(temp_path, os.path.join(file_target_dir, dest_name))
+                    shutil.move(temp_path, str(file_target_dir / dest_name))
                     file_count = 1
                     status_msg = f"文件 '{original_filename}' 已上传到 '{dir_name}' 目录"
                 else:
@@ -2182,7 +2187,7 @@ async def upload_zip_file(
     log_manager.log_file_upload(
         user_id=user_id,
         file_count=total_file_count,
-        ip_address=request.client.host,
+        ip_address=get_client_ip(request),
     )
 
     return {"message": f"成功上传 {len(results)} 个文件", "results": results}
@@ -2201,45 +2206,41 @@ async def grade_single_report(
 ):
     """批阅单个学生报告（仅普通用户）"""
     try:
-        # 验证文件路径是否属于当前用户
         user_id = current_user["id"]
-        allowed_base = os.path.abspath(os.path.join("student_reports", str(user_id)))
-        file_path = os.path.abspath(data.file_path)
-
-        # 尝试拼接路径
-        if not file_path.startswith(allowed_base):
-            if not data.file_path.startswith(os.path.abspath("student_reports")):
-                file_path = os.path.abspath(
-                    os.path.join("student_reports", str(user_id), data.file_path)
-                )
-            else:
-                raise HTTPException(
-                    status_code=403, detail="权限不足：只能访问自己的文件"
-                )
-
-        if not file_path.startswith(allowed_base):
-            raise HTTPException(status_code=403, detail="权限不足：只能访问自己的文件")
-
-        # 确保文件存在
-        if not os.path.exists(file_path):
+        file_path = safe_join("student_reports", str(user_id), data.file_path)
+        if not file_path.is_file():
             raise HTTPException(status_code=404, detail="文件不存在")
 
-        # 更新 file_path 为完整路径
-        data.file_path = file_path
+        data.file_path = str(file_path)
+        if data.output_path:
+            output_path = str(safe_join(GRADED_DIR, str(user_id), data.output_path))
+        else:
+            output_path = str(
+                safe_join(
+                    GRADED_DIR,
+                    str(user_id),
+                    file_path.parent.name,
+                    f"{file_path.stem}_graded.pdf",
+                )
+            )
 
-        # 调用 grade_single_student 函数
         result_path = grade_single_student(
-            data.file_path, data.output_path, data.score, data.comments
+            data.file_path, output_path, data.score, data.comments
         )
 
         if result_path:
+            result = Path(result_path).resolve()
+            user_graded = Path(GRADED_DIR, str(user_id)).resolve()
+            if result != user_graded and user_graded not in result.parents:
+                raise HTTPException(status_code=500, detail="输出路径异常")
             return {
                 "status": "success",
                 "message": "报告批阅完成",
-                "output_path": result_path,
+                "output_path": str(result),
             }
-        else:
-            return {"status": "error", "message": "报告批阅失败"}
+        return {"status": "error", "message": "报告批阅失败"}
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
 
@@ -2253,21 +2254,17 @@ async def delete_report_directory(
 ):
     """删除指定的报告目录（仅普通用户）"""
     try:
-        # 确保目录名安全，防止路径遍历攻击
-        safe_dir_name = os.path.normpath(directory_name).replace("..", "")
         user_id = current_user["id"]
-        dir_path = os.path.join("student_reports", str(user_id), safe_dir_name)
+        dir_path = safe_child(
+            "student_reports", str(user_id), directory_name, must_exist=True, want_dir=True
+        )
 
-        if not os.path.exists(dir_path):
-            raise HTTPException(status_code=404, detail="目录不存在")
+        trash_root = safe_join("trash", str(user_id))
+        trash_root.mkdir(parents=True, exist_ok=True)
+        trash_name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{dir_path.name}"
+        shutil.move(str(dir_path), str(safe_child(trash_root, trash_name)))
 
-        if not os.path.isdir(dir_path):
-            raise HTTPException(status_code=400, detail="路径不是目录")
-
-        # 删除目录及其内容
-        shutil.rmtree(dir_path)
-
-        return {"message": f"目录 '{directory_name}' 已成功删除"}
+        return {"message": f"目录 '{directory_name}' 已移入回收站"}
 
     except HTTPException:
         raise
@@ -2281,21 +2278,17 @@ async def delete_graded_report_directory(
 ):
     """删除指定的已批阅报告目录（仅普通用户）"""
     try:
-        # 确保目录名安全，防止路径遍历攻击
-        safe_dir_name = os.path.normpath(directory_name).replace("..", "")
         user_id = current_user["id"]
-        dir_path = os.path.join("graded_reports", str(user_id), safe_dir_name)
+        dir_path = safe_child(
+            "graded_reports", str(user_id), directory_name, must_exist=True, want_dir=True
+        )
 
-        if not os.path.exists(dir_path):
-            raise HTTPException(status_code=404, detail="目录不存在")
+        trash_root = safe_join("trash", str(user_id))
+        trash_root.mkdir(parents=True, exist_ok=True)
+        trash_name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{dir_path.name}"
+        shutil.move(str(dir_path), str(safe_child(trash_root, trash_name)))
 
-        if not os.path.isdir(dir_path):
-            raise HTTPException(status_code=400, detail="路径不是目录")
-
-        # 删除目录及其内容
-        shutil.rmtree(dir_path)
-
-        return {"message": f"目录 '{directory_name}' 已成功删除"}
+        return {"message": f"目录 '{directory_name}' 已移入回收站"}
 
     except HTTPException:
         raise
@@ -2310,19 +2303,12 @@ async def get_graded_file(
     current_user: Dict[str, Any] = Depends(get_regular_user),
 ):
     """获取单个已批阅文件（仅普通用户）"""
-    # 验证目录名安全性
-    safe_dir_name = os.path.normpath(directory_name).replace("..", "")
-    safe_filename = os.path.normpath(filename).replace("..", "")
-
     user_id = current_user["id"]
-    file_path = os.path.join(
-        "graded_reports", str(user_id), safe_dir_name, safe_filename
-    )
-
-    if not os.path.exists(file_path):
+    file_path = safe_join("graded_reports", str(user_id), directory_name, filename)
+    if not file_path.is_file():
         raise HTTPException(status_code=404, detail="文件不存在")
 
-    return FileResponse(file_path)
+    return FileResponse(str(file_path))
 
 
 @app.get("/api/temp/usage")
@@ -2368,10 +2354,8 @@ async def detailed_health_check():
     try:
         health_status = health_checker.check_system_health()
 
-        # Return appropriate HTTP status code
         status_code = 200 if health_status["status"] == "healthy" else 503
-
-        return health_status
+        return JSONResponse(status_code=status_code, content=health_status)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Health check failed: {str(e)}")
 
@@ -2401,8 +2385,7 @@ async def readiness_probe():
         # Quick checks for readiness
         health_status = health_checker.check_system_health()
 
-        # Check critical components
-        critical_checks = ["directories", "ai_service"]
+        critical_checks = ["directories"]
         ready = True
 
         for check_name in critical_checks:
@@ -2418,6 +2401,14 @@ async def readiness_probe():
 
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Readiness check failed: {str(e)}")
+
+
+def format_datetime_value(value, fmt="%Y-%m-%d %H:%M:%S"):
+    if value is None:
+        return None
+    if hasattr(value, "strftime"):
+        return value.strftime(fmt)
+    return str(value)
 
 
 @app.get("/api/admin/stats/overview")
@@ -2469,18 +2460,18 @@ async def admin_get_user_activity_stats(
                     COUNT(DISTINCT user_id) as active_users,
                     COUNT(*) as total_actions
                 FROM logs
-                WHERE created_at >= CURRENT_DATE - INTERVAL '%s days'
+                WHERE created_at >= DATE('now', ?)
                 GROUP BY DATE(created_at)
                 ORDER BY date DESC
             """
-            cursor.execute(query, (days,))
+            cursor.execute(query, (f"-{int(days)} days",))
             results = cursor.fetchall()
 
             activity_data = []
             for row in results:
                 activity_data.append(
                     {
-                        "date": row[0].strftime("%Y-%m-%d"),
+                        "date": format_datetime_value(row[0], "%Y-%m-%d"),
                         "active_users": row[1],
                         "total_actions": row[2],
                     }
@@ -2557,7 +2548,7 @@ async def admin_get_user_work_stats(
                         "upload_count": row[5],
                         "download_count": row[6],
                         "grade_count": row[7],
-                        "last_activity": row[8].strftime("%Y-%m-%d %H:%M:%S")
+                        "last_activity": format_datetime_value(row[8])
                         if row[8]
                         else None,
                     }
@@ -2584,18 +2575,18 @@ async def admin_get_daily_summary_stats(
                     COUNT(CASE WHEN action = 'download' THEN 1 END) as downloads,
                     COUNT(CASE WHEN action = 'grade' THEN 1 END) as grades
                 FROM logs
-                WHERE created_at >= CURRENT_DATE - INTERVAL '%s days'
+                WHERE created_at >= DATE('now', ?)
                 GROUP BY DATE(created_at)
                 ORDER BY date DESC
             """
-            cursor.execute(query, (days,))
+            cursor.execute(query, (f"-{int(days)} days",))
             results = cursor.fetchall()
 
             daily_summary = []
             for row in results:
                 daily_summary.append(
                     {
-                        "date": row[0].strftime("%Y-%m-%d"),
+                        "date": format_datetime_value(row[0], "%Y-%m-%d"),
                         "total_logs": row[1],
                         "active_users": row[2],
                         "uploads": row[3],
@@ -2619,22 +2610,22 @@ async def admin_get_hourly_activity_stats(
             if date:
                 query = """
                     SELECT 
-                        EXTRACT(HOUR FROM created_at) as hour,
+                        CAST(strftime('%H', created_at) AS INTEGER) as hour,
                         COUNT(*) as count
                     FROM logs
-                    WHERE DATE(created_at) = %s
-                    GROUP BY EXTRACT(HOUR FROM created_at)
+                    WHERE DATE(created_at) = ?
+                    GROUP BY strftime('%H', created_at)
                     ORDER BY hour
                 """
                 cursor.execute(query, (date,))
             else:
                 query = """
                     SELECT 
-                        EXTRACT(HOUR FROM created_at) as hour,
+                        CAST(strftime('%H', created_at) AS INTEGER) as hour,
                         COUNT(*) as count
                     FROM logs
                     WHERE DATE(created_at) = CURRENT_DATE
-                    GROUP BY EXTRACT(HOUR FROM created_at)
+                    GROUP BY strftime('%H', created_at)
                     ORDER BY hour
                 """
                 cursor.execute(query)
@@ -2669,7 +2660,7 @@ async def admin_get_top_users_stats(
                 WHERE u.is_active = true
                 GROUP BY u.id, u.username, u.email
                 ORDER BY total_actions DESC
-                LIMIT %s
+                LIMIT ?
             """
             cursor.execute(query, (limit,))
             results = cursor.fetchall()
@@ -2682,7 +2673,7 @@ async def admin_get_top_users_stats(
                         "username": row[1],
                         "email": row[2],
                         "total_actions": row[3],
-                        "last_activity": row[4].strftime("%Y-%m-%d %H:%M:%S")
+                        "last_activity": format_datetime_value(row[4])
                         if row[4]
                         else None,
                     }
@@ -2712,7 +2703,7 @@ async def admin_get_recent_activities(
                 FROM logs l
                 LEFT JOIN users u ON l.user_id = u.id
                 ORDER BY l.created_at DESC
-                LIMIT %s
+                LIMIT ?
             """
             cursor.execute(query, (limit,))
             results = cursor.fetchall()
@@ -2726,7 +2717,7 @@ async def admin_get_recent_activities(
                         "action": row[2],
                         "details": row[3],
                         "ip_address": row[4],
-                        "created_at": row[5].strftime("%Y-%m-%d %H:%M:%S"),
+                        "created_at": format_datetime_value(row[5]),
                         "username": row[6],
                     }
                 )
@@ -2744,64 +2735,33 @@ async def download_csv(
 ):
     """下载CSV文件（仅普通用户）"""
     try:
-        # 确保路径安全，防止路径遍历攻击
-        safe_path = os.path.normpath(file_path).replace("..", "")
-        # 只允许访问输出目录下的用户子目录
         user_id = current_user["id"]
-        allowed_base = os.path.abspath(os.path.join(OUTPUT_DIR, str(user_id)))
+        rel = Path(file_path)
+        if rel.is_absolute():
+            raise HTTPException(status_code=403, detail="访问被拒绝")
 
-        # 构造完整路径：由于file_path是相对路径（例如 user_id/dir/file.csv），
-        # 但前端可能只传递了 dir/file.csv，或者包含 user_id。
-        # 这里假设前端传递的是相对于 output 目录的路径。
-        # 为了安全，我们强制路径必须在用户的 output 目录下。
+        parts = [p for p in rel.parts if p not in ("", ".")]
+        if parts and parts[0] == str(user_id):
+            parts = parts[1:]
+        if parts and parts[0] == os.path.basename(OUTPUT_DIR):
+            parts = parts[1:]
 
-        # 简化逻辑：前端可能传递完整路径或者相对路径。
-        # 我们这里重新构建路径，确保它是 output/user_id/...
-
-        # 如果 file_path 包含 user_id 前缀，去掉它（简单起见，假设前端传递的是 dir/file.csv）
-        # 或者我们修改前端，或者在这里做更强的检查。
-
-        # 假设 file_path 是 output/user_id/dir/file.csv 的相对部分，即 user_id/dir/file.csv
-        # 或者是 dir/file.csv。
-
-        # 让我们假设前端会根据文件列表返回的路径来请求。
-        # 如果我们修改了 output 结构，前端看到的路径会改变吗？
-        # 目前没有 API 返回 CSV 文件列表，通常是批阅后生成。
-
-        # 让我们采取保守策略：检查路径是否包含 user_id。
-        full_path = os.path.abspath(file_path)
-
-        if not full_path.startswith(allowed_base):
-            # 尝试将 user_id 加进去
-            if not file_path.startswith(os.path.abspath(OUTPUT_DIR)):
-                full_path = os.path.abspath(
-                    os.path.join(OUTPUT_DIR, str(user_id), file_path)
-                )
-            else:
-                # 如果已经是绝对路径但不在允许范围内，拒绝
-                raise HTTPException(status_code=403, detail="访问被拒绝")
-
-        if not full_path.startswith(allowed_base):
-            raise HTTPException(
-                status_code=403, detail="访问被拒绝：只能下载自己的文件"
-            )
-
-        if not os.path.exists(full_path):
+        full_path = safe_join(OUTPUT_DIR, str(user_id), *parts)
+        if not full_path.is_file():
             raise HTTPException(status_code=404, detail="文件不存在")
 
-        # 记录下载日志
         log_manager.log_file_download(
             user_id=current_user["id"],
-            file_name=os.path.basename(full_path),
-            ip_address=request.client.host,
+            file_name=full_path.name,
+            ip_address=get_client_ip(request),
         )
 
         return FileResponse(
-            path=full_path,
-            filename=os.path.basename(full_path),
+            path=str(full_path),
+            filename=full_path.name,
             media_type="text/csv",
             headers={
-                "Content-Disposition": f"attachment; filename={os.path.basename(full_path)}"
+                "Content-Disposition": f"attachment; filename={full_path.name}"
             },
         )
     except HTTPException:

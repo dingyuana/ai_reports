@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any, List
 from datetime import datetime, timedelta
 import requests
-from config import ARK_API_KEY, API_CONFIG, TEMP_DIR, LOGS_DIR, REPORTS_DIR, OUTPUT_DIR
+from config import API_CONFIG, TEMP_DIR, LOGS_DIR, REPORTS_DIR, OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -230,49 +230,49 @@ class HealthChecker:
             }
     
     def _check_ai_service(self) -> Dict[str, Any]:
-        """Check AI service connectivity"""
         try:
-            # Test ARK API connectivity
-            from volcenginesdkarkruntime import Ark
-            
-            ark = Ark(api_key=ARK_API_KEY)
-            
-            # Simple test call with timeout
+            url = API_CONFIG["api_endpoint"].rstrip("/") + "/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {API_CONFIG['api_key']}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": API_CONFIG["model"],
+                "messages": [{"role": "user", "content": "test"}],
+                "max_tokens": 1,
+            }
             start_time = time.time()
-            try:
-                # Use a minimal test prompt
-                completion = ark.chat.completions.create(
-                    model="doubao-1-5-thinking-pro-250415",
-                    messages=[{"role": "user", "content": "test"}],
-                    max_tokens=1,
-                    timeout=10
-                )
-                response_time = time.time() - start_time
-                
-                return {
-                    "healthy": True,
-                    "service": "ARK API",
-                    "response_time_seconds": round(response_time, 2),
-                    "status": "connected",
-                    "timestamp": datetime.now().isoformat()
-                }
-                
-            except Exception as api_error:
+            response = requests.post(url, headers=headers, json=payload, timeout=10)
+            response_time = time.time() - start_time
+
+            if response.status_code >= 400:
                 return {
                     "healthy": False,
-                    "service": "ARK API",
-                    "error": str(api_error),
+                    "service": API_CONFIG["provider"],
+                    "model": API_CONFIG["model"],
+                    "error": f"HTTP {response.status_code}: {response.text[:300]}",
                     "status": "connection_failed",
-                    "timestamp": datetime.now().isoformat()
+                    "timestamp": datetime.now().isoformat(),
                 }
-                
-        except Exception as e:
+
+            return {
+                "healthy": True,
+                "service": API_CONFIG["provider"],
+                "model": API_CONFIG["model"],
+                "response_time_seconds": round(response_time, 2),
+                "status": "connected",
+                "timestamp": datetime.now().isoformat(),
+            }
+        except Exception as api_error:
             return {
                 "healthy": False,
-                "error": str(e),
-                "timestamp": datetime.now().isoformat()
+                "service": API_CONFIG["provider"],
+                "model": API_CONFIG["model"],
+                "error": str(api_error),
+                "status": "connection_failed",
+                "timestamp": datetime.now().isoformat(),
             }
-    
+
     def _check_temp_files(self) -> Dict[str, Any]:
         """Check temporary files status"""
         try:

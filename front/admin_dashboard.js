@@ -306,14 +306,14 @@ async function loadUserWorkStats() {
             data.forEach(user => {
                 const row = document.createElement('tr');
                 row.innerHTML = `
-                    <td>${user.username}</td>
-                    <td>${user.email || '-'}</td>
-                    <td><span class="role-badge ${user.role}">${user.role}</span></td>
-                    <td>${user.upload_count || 0}</td>
-                    <td>${user.download_count || 0}</td>
-                    <td>${user.grade_count || 0}</td>
-                    <td>${user.total_actions || 0}</td>
-                    <td>${user.last_activity || '-'}</td>
+                    <td>${escapeHtml(user.username)}</td>
+                    <td>${escapeHtml(user.email || '-')}</td>
+                    <td><span class="role-badge ${escapeHtml(user.role)}">${escapeHtml(user.role)}</span></td>
+                    <td>${escapeHtml(user.upload_count || 0)}</td>
+                    <td>${escapeHtml(user.download_count || 0)}</td>
+                    <td>${escapeHtml(user.grade_count || 0)}</td>
+                    <td>${escapeHtml(user.total_actions || 0)}</td>
+                    <td>${escapeHtml(user.last_activity || '-')}</td>
                 `;
                 tbody.appendChild(row);
             });
@@ -334,10 +334,10 @@ async function loadRecentActivities() {
             data.forEach(activity => {
                 const row = document.createElement('tr');
                 row.innerHTML = `
-                    <td>${activity.created_at}</td>
-                    <td>${activity.username || '-'}</td>
-                    <td><span class="action-badge ${activity.action}">${activity.action}</span></td>
-                    <td class="log-details">${activity.details || '-'}</td>
+                    <td>${escapeHtml(activity.created_at)}</td>
+                    <td>${escapeHtml(activity.username || '-')}</td>
+                    <td><span class="action-badge ${escapeHtml(activity.action)}">${escapeHtml(activity.action)}</span></td>
+                    <td class="log-details">${escapeHtml(activity.details || '-')}</td>
                 `;
                 tbody.appendChild(row);
             });

@@ -1,6 +1,13 @@
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE_URL = window.location.origin;
 
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+
     // 检查登录状态和权限
     const token = localStorage.getItem('access_token');
     const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
@@ -151,12 +158,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const actionName = actionMap[log.action] || log.action;
             
             tr.innerHTML = `
-                <td>${log.id}</td>
-                <td>${formatDateTime(log.created_at)}</td>
-                <td>${log.username || '-'}</td>
-                <td><span class="action-badge ${log.action}">${actionName}</span></td>
-                <td>${log.ip_address || '-'}</td>
-                <td class="log-details">${log.details || '-'}</td>
+                <td>${escapeHtml(log.id)}</td>
+                <td>${escapeHtml(formatDateTime(log.created_at))}</td>
+                <td>${escapeHtml(log.username || '-')}</td>
+                <td><span class="action-badge ${escapeHtml(log.action)}">${escapeHtml(actionName)}</span></td>
+                <td>${escapeHtml(log.ip_address || '-')}</td>
+                <td class="log-details">${escapeHtml(log.details || '-')}</td>
             `;
             logsTableBody.appendChild(tr);
         });

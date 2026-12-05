@@ -39,6 +39,7 @@ student_reports/
 output/
 reports/
 temp/
+trash/
 *.log
 *.xlsx
 *.docx
@@ -59,3 +60,10 @@ Thumbs.db
 *.log
 docker-compose.override.yml
 .sisyphus/
+
+# Local secrets and runtime state
+secrets/
+ssl/
+users.db
+data/
+logs/server.pid

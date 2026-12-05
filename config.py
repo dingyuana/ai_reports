@@ -39,7 +39,7 @@ LOGS_DIR = get_env_var("LOGS_DIR", os.path.join(BASE_DIR, "logs"))
 PORT = int(get_env_var("PORT", "8000"))
 LOG_LEVEL = get_env_var("LOG_LEVEL", "INFO")
 WORKERS = int(get_env_var("WORKERS", "1"))
-SECRET_KEY = get_env_var("SECRET_KEY", "default-secret-key-change-in-production")
+SECRET_KEY = get_env_var("SECRET_KEY", required=True)
 
 # 文件处理配置
 MAX_FILE_SIZE = int(get_env_var("MAX_FILE_SIZE", "104857600"))  # 100MB

@@ -84,8 +84,12 @@ class AIGrader:
 
         except Exception as e:
             logger.error(f"AI批阅失败: {e}")
-            # 如果AI服务失败，返回模拟评分
-            return self._generate_mock_grade(report_text, criteria)
+            return {
+                "score": 0,
+                "comments": "AI批阅失败，需人工复核",
+                "reasons": [str(e)],
+                "ai_failed": True,
+            }
 
     def _generate_mock_grade(self, report_text: str, criteria: str) -> Dict[str, Any]:
         """生成模拟评分，用于API密钥未配置或AI服务不可用时"""
@@ -114,4 +118,4 @@ class AIGrader:
     def _extract_score(self, text: str) -> int:
         """从AI返回的文本中提取分数"""
         match = re.search(r'(\d+)\s*分', text)
-        return int(match.group(1)) if match else 60  # 默认60分
+        return int(match.group(1)) if match else 0

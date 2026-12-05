@@ -1,6 +1,13 @@
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE_URL = window.location.origin;
 
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+
     // 检查登录状态和权限
     const token = localStorage.getItem('access_token');
     const userInfo = JSON.parse(localStorage.getItem('user_info') || '{}');
@@ -101,15 +108,15 @@ document.addEventListener('DOMContentLoaded', () => {
         userList.forEach(user => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td>${user.id}</td>
-                <td>${user.username}</td>
-                <td>${user.email || '-'}</td>
-                <td><span class="role-badge ${user.role}">${roleMap[user.role] || user.role}</span></td>
-                <td>${formatDate(user.created_at)}</td>
-                <td>${user.last_login ? formatDate(user.last_login) : '从未登录'}</td>
+                <td>${escapeHtml(user.id)}</td>
+                <td>${escapeHtml(user.username)}</td>
+                <td>${escapeHtml(user.email || '-')}</td>
+                <td><span class="role-badge ${escapeHtml(user.role)}">${escapeHtml(roleMap[user.role] || user.role)}</span></td>
+                <td>${escapeHtml(formatDate(user.created_at))}</td>
+                <td>${user.last_login ? escapeHtml(formatDate(user.last_login)) : '从未登录'}</td>
                 <td class="actions">
-                    <button class="button small-button edit-btn" data-id="${user.id}">编辑</button>
-                    <button class="button small-button danger delete-btn" data-id="${user.id}" data-username="${user.username}">删除</button>
+                    <button class="button small-button edit-btn" data-id="${escapeHtml(user.id)}">编辑</button>
+                    <button class="button small-button danger delete-btn" data-id="${escapeHtml(user.id)}" data-username="${escapeHtml(user.username)}">删除</button>
                 </td>
             `;
             usersTableBody.appendChild(tr);

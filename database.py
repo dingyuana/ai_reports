@@ -55,10 +55,22 @@ def init_database():
                 action TEXT NOT NULL,
                 details TEXT,
                 ip_address TEXT,
+                user_agent TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users (id)
             )
         ''')
+
+        # 兼容旧库：logs 表可能没有 user_agent 列
+        cursor.execute("PRAGMA table_info(logs)")
+        log_columns = {row[1] for row in cursor.fetchall()}
+        if "user_agent" not in log_columns:
+            cursor.execute("ALTER TABLE logs ADD COLUMN user_agent TEXT")
+
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs (created_at)"
+        )
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_logs_user_id ON logs (user_id)")
         
         # 创建模板表
         cursor.execute('''
@@ -111,15 +123,20 @@ def init_database():
         admin_exists = cursor.fetchone()
         
         if not admin_exists:
-            # 创建默认管理员账户 (密码: admin123)
+            # 禁止创建已知默认口令；首次部署必须显式提供 ADMIN_PASSWORD
             import bcrypt
-            password = 'admin123'
+            password = os.getenv("ADMIN_PASSWORD", "")
+            if len(password) < 12:
+                raise RuntimeError(
+                    "首次初始化需要设置 ADMIN_PASSWORD（至少 12 位），"
+                    "已拒绝创建默认管理员账户"
+                )
             hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
             cursor.execute(
                 "INSERT INTO users (username, password, email, role) VALUES (?, ?, ?, ?)",
                 ('admin', hashed_password, 'admin@example.com', 'super_admin')
             )
-            print("默认管理员账户创建成功")
+            print("管理员账户创建成功")
         else:
             print("默认管理员账户已存在")
         

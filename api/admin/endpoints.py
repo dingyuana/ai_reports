@@ -39,6 +39,9 @@ async def admin_create_user(
     if role not in ["user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
+    if role in ("admin", "super_admin") and current_user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="只有超级管理员可以创建管理员账户")
+
     existing_user = user_manager.get_user_by_username(username)
     if existing_user:
         raise HTTPException(status_code=400, detail="用户名已存在")
@@ -73,7 +76,10 @@ async def admin_update_user(
     if role and role not in ["user", "admin", "super_admin"]:
         raise HTTPException(status_code=400, detail="无效的角色")
 
-    if role and current_user["role"] != "super_admin":
+    if user["role"] == "super_admin" and current_user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="不能修改超级管理员账户")
+
+    if role and role != user["role"] and current_user["role"] != "super_admin":
         raise HTTPException(status_code=403, detail="只有超级管理员可以修改角色")
 
     success = user_manager.update_user(
@@ -133,22 +139,22 @@ async def admin_get_logs(
             params = []
 
             if action:
-                query += " AND l.action = %s"
+                query += " AND l.action = ?"
                 params.append(action)
 
             if user_id:
-                query += " AND l.user_id = %s"
+                query += " AND l.user_id = ?"
                 params.append(user_id)
 
             if date:
-                query += " AND DATE(l.created_at) = %s"
+                query += " AND DATE(l.created_at) = ?"
                 params.append(date)
 
             if search:
-                query += " AND (l.details ILIKE %s OR u.username ILIKE %s)"
+                query += " AND (l.details LIKE ? OR u.username LIKE ?)"
                 params.extend([f"%{search}%", f"%{search}%"])
 
-            query += " ORDER BY l.created_at DESC LIMIT %s OFFSET %s"
+            query += " ORDER BY l.created_at DESC LIMIT ? OFFSET ?"
             params.extend([page_size, offset])
 
             cursor.execute(query, params)
@@ -163,19 +169,19 @@ async def admin_get_logs(
             count_params = []
 
             if action:
-                count_query += " AND l.action = %s"
+                count_query += " AND l.action = ?"
                 count_params.append(action)
 
             if user_id:
-                count_query += " AND l.user_id = %s"
+                count_query += " AND l.user_id = ?"
                 count_params.append(user_id)
 
             if date:
-                count_query += " AND DATE(l.created_at) = %s"
+                count_query += " AND DATE(l.created_at) = ?"
                 count_params.append(date)
 
             if search:
-                count_query += " AND (l.details ILIKE %s OR u.username ILIKE %s)"
+                count_query += " AND (l.details LIKE ? OR u.username LIKE ?)"
                 count_params.extend([f"%{search}%", f"%{search}%"])
 
             cursor.execute(count_query, count_params)

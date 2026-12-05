@@ -20,7 +20,7 @@ class LogManager:
                 cursor.execute(
                     """
                     INSERT INTO logs (user_id, action, details, ip_address, user_agent)
-                    VALUES (%s, %s, %s, %s, %s)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
                     (user_id, action, details, ip_address, user_agent)
                 )
@@ -126,9 +126,9 @@ class LogManager:
                     """
                     SELECT id, user_id, action, details, ip_address, created_at
                     FROM logs
-                    WHERE user_id = %s
+                    WHERE user_id = ?
                     ORDER BY created_at DESC
-                    LIMIT %s OFFSET %s
+                    LIMIT ? OFFSET ?
                     """,
                     (user_id, limit, offset)
                 )
@@ -155,22 +155,22 @@ class LogManager:
             params = []
             
             if action:
-                query += " AND action = %s"
+                query += " AND action = ?"
                 params.append(action)
             
             if user_id:
-                query += " AND user_id = %s"
+                query += " AND user_id = ?"
                 params.append(user_id)
                 
             if start_date:
-                query += " AND created_at >= %s"
+                query += " AND created_at >= ?"
                 params.append(start_date)
                 
             if end_date:
-                query += " AND created_at <= %s"
+                query += " AND created_at <= ?"
                 params.append(end_date)
                 
-            query += " ORDER BY created_at DESC LIMIT %s OFFSET %s"
+            query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
             params.extend([limit, offset])
             
             with get_db_cursor() as cursor:

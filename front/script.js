@@ -88,6 +88,71 @@ document.addEventListener('DOMContentLoaded', () => {
         return response;
     }
 
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    function renderMarkdown(markdown) {
+        const raw = marked.parse(markdown || '');
+        return window.DOMPurify ? DOMPurify.sanitize(raw) : escapeHtml(raw);
+    }
+
+    async function fetchBlobWithAuth(url) {
+        const response = await apiRequest(url);
+        if (!response) throw new Error('登录已过期');
+        if (!response.ok) {
+            let detail = '请求失败';
+            try {
+                const data = await response.json();
+                detail = data.detail || detail;
+            } catch (_) {}
+            throw new Error(detail);
+        }
+        return response.blob();
+    }
+
+    async function downloadFileWithAuth(url, filename) {
+        const blob = await fetchBlobWithAuth(url);
+        const objectUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = objectUrl;
+        a.download = filename || 'download';
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(objectUrl);
+        document.body.removeChild(a);
+    }
+
+    async function openFileWithAuth(url) {
+        const blob = await fetchBlobWithAuth(url);
+        const objectUrl = window.URL.createObjectURL(blob);
+        window.open(objectUrl, '_blank');
+        setTimeout(() => window.URL.revokeObjectURL(objectUrl), 60000);
+    }
+
+    document.addEventListener('click', (event) => {
+        const fileLink = event.target.closest('.graded-file-link');
+        if (fileLink) {
+            event.preventDefault();
+            downloadFileWithAuth(
+                `${API_BASE_URL}/graded_reports/${encodeURIComponent(fileLink.dataset.gradedDir)}/${encodeURIComponent(fileLink.dataset.gradedFile)}`,
+                fileLink.dataset.gradedFile
+            ).catch((error) => showToast('下载失败: ' + error.message, 'error'));
+            return;
+        }
+
+        const viewButton = event.target.closest('.report-view-btn');
+        if (viewButton) {
+            event.preventDefault();
+            openFileWithAuth(
+                `${API_BASE_URL}/graded_reports/${encodeURIComponent(viewButton.dataset.gradedDir)}/${encodeURIComponent(viewButton.dataset.gradedFile)}`
+            ).catch((error) => showToast('打开失败: ' + error.message, 'error'));
+        }
+    });
+
     // Toast通知函数
     function showToast(message, type = 'success') {
         const toastContainer = document.getElementById('toast-container');
@@ -103,7 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
         
         toast.innerHTML = `
             <i class="${iconMap[type]}"></i>
-            <span class="toast-message">${message}</span>
+            <span class="toast-message">${escapeHtml(message)}</span>
         `;
         
         toastContainer.appendChild(toast);
@@ -171,14 +236,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const fileCount = item.files ? item.files.length : 0;
             
             const downloadButtonHtml = !isStudentReports
-                ? `<button class="btn btn-secondary btn-sm download-btn" data-download-dir="${item.name}">
+                ? `<button class="btn btn-secondary btn-sm download-btn" data-download-dir="${escapeHtml(item.name)}">
                     <i class="fas fa-download"></i>
                     下载
                    </button>`
                 : '';
             
             const deleteButtonHtml = `<button class="btn btn-outline btn-sm delete-btn" 
-                data-delete-dir="${item.name}" 
+                data-delete-dir="${escapeHtml(item.name)}"
                 data-delete-type="${isStudentReports ? 'student' : 'graded'}">
                 <i class="fas fa-trash"></i>
                 删除
@@ -187,7 +252,7 @@ document.addEventListener('DOMContentLoaded', () => {
             itemRow.innerHTML = `
                 <span class="caret"></span>
                 <span class="icon folder-icon"></span>
-                <span class="name" title="${item.name}">${item.name}</span>
+                <span class="name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
                 <span class="file-count">(${fileCount}个)</span>
                 ${downloadButtonHtml}
                 ${deleteButtonHtml}
@@ -202,8 +267,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     fileLi.className = 'tree-item is-file';
                     
                     const fileHtml = !isStudentReports 
-                        ? `<a href="${API_BASE_URL}/graded_reports/${item.name}/${file}" target="_blank" class="name" title="${file}">${file}</a>`
-                        : `<span class="name" title="${file}">${file}</span>`;
+                        ? `<a href="#" class="name graded-file-link" data-graded-dir="${escapeHtml(item.name)}" data-graded-file="${escapeHtml(file)}" title="${escapeHtml(file)}">${escapeHtml(file)}</a>`
+                        : `<span class="name" title="${escapeHtml(file)}">${escapeHtml(file)}</span>`;
 
                     fileLi.innerHTML = `
                         <div class="tree-row">
@@ -274,7 +339,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
             const data = await response.json();
             criteriaInputEl.value = data.criteria;
-            criteriaPreviewContentEl.innerHTML = marked.parse(data.criteria);
+            criteriaPreviewContentEl.innerHTML = renderMarkdown(data.criteria);
             document.getElementById('min-score').value = data.min_score;
             document.getElementById('max-score').value = data.max_score;
         } catch (error) {
@@ -338,7 +403,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (getResponse.ok) {
                 const getData = await getResponse.json();
                 criteriaInputEl.value = getData.criteria;
-                criteriaPreviewContentEl.innerHTML = marked.parse(getData.criteria);
+                criteriaPreviewContentEl.innerHTML = renderMarkdown(getData.criteria);
             }
             showToast('已恢复默认评分标准', 'success');
         } catch (error) {
@@ -409,7 +474,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
             
             criteriaInputEl.value = data.criteria;
-            criteriaPreviewContentEl.innerHTML = marked.parse(data.criteria);
+            criteriaPreviewContentEl.innerHTML = renderMarkdown(data.criteria);
             document.getElementById('min-score').value = data.min_score;
             document.getElementById('max-score').value = data.max_score;
             
@@ -551,7 +616,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         resultsContainerEl.classList.remove('hidden');
-        resultsTitleEl.innerHTML = `<i class="fas fa-chart-line"></i> 批阅结果: ${selectedDirectory}`;
+        resultsTitleEl.innerHTML = `<i class="fas fa-chart-line"></i> 批阅结果: ${escapeHtml(selectedDirectory)}`;
         reportListEl.innerHTML = '';
         reportLoadingEl.classList.remove('hidden');
         gradingProgress.classList.remove('hidden');
@@ -610,7 +675,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 console.error('批阅时出错:', error);
                 progressText.textContent = '批阅失败';
-                reportListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #ef4444;">批阅失败: ${error.message}</p>`;
+                reportListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #ef4444;">批阅失败: ${escapeHtml(error.message)}</p>`;
                 showToast('批阅失败: ' + error.message, 'error');
             }
         } finally {
@@ -641,27 +706,27 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('div');
             card.className = `report-card ${isQualified ? 'qualified' : 'unqualified'}`;
             
-            const safeComments = report.comments ? report.comments.replace(/[<>&]/g, (match) => {
-                const escapeMap = {'<': '&lt;', '>': '&gt;', '&': '&amp;'};
-                return escapeMap[match];
-            }) : '无';
-            
+            const safeComments = escapeHtml(report.comments || '无');
+            const safeFilename = escapeHtml(report.filename);
+            const safeDirectory = escapeHtml(selectedDirectory);
+            const safeSize = Number(report.size || 0) / 1024;
+
             card.innerHTML = `
                 <div class="report-card-header">
-                    <h3>${report.filename}</h3>
-                    <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${report.score}分</span>
+                    <h3>${safeFilename}</h3>
+                    <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${escapeHtml(report.score)}分</span>
                 </div>
                 <div class="details">
-                    <p><strong>状态:</strong> ${report.status}</p>
-                    <p><strong>文件类型:</strong> ${report.type}</p>
-                    <p><strong>文件大小:</strong> ${(report.size / 1024).toFixed(2)} KB</p>
+                    <p><strong>状态:</strong> ${escapeHtml(report.status)}</p>
+                    <p><strong>文件类型:</strong> ${escapeHtml(report.type)}</p>
+                    <p><strong>文件大小:</strong> ${safeSize.toFixed(2)} KB</p>
                 </div>
                 <div class="comments">
                     <strong>AI评语:</strong>
                     <p>${safeComments}</p>
                 </div>
                 <div class="report-card-actions">
-                    <button class="btn btn-outline btn-sm" onclick="window.open('${API_BASE_URL}/graded_reports/${selectedDirectory}/${report.filename}', '_blank')">
+                    <button class="btn btn-outline btn-sm report-view-btn" data-graded-dir="${safeDirectory}" data-graded-file="${safeFilename}">
                         <i class="fas fa-eye"></i>
                         查看
                     </button>
@@ -675,8 +740,9 @@ document.addEventListener('DOMContentLoaded', () => {
      * 下载已批阅目录
      */
     async function downloadGradedDirectory(directoryName) {
-        const button = document.querySelector(`.download-btn[data-download-dir="${directoryName}"]`);
-        const originalText = button.innerHTML;
+        const button = Array.from(document.querySelectorAll('.download-btn'))
+            .find((candidate) => candidate.dataset.downloadDir === directoryName);
+        if (!button) return;
         button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 打包中...';
         button.disabled = true;
 
@@ -835,7 +901,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- 批阅要求实时预览 ---
     criteriaInputEl.addEventListener('input', () => {
         const markdownText = criteriaInputEl.value;
-        criteriaPreviewContentEl.innerHTML = marked.parse(markdownText);
+        criteriaPreviewContentEl.innerHTML = renderMarkdown(markdownText);
     });
 
     // --- 标签切换功能 ---
@@ -923,13 +989,13 @@ document.addEventListener('DOMContentLoaded', () => {
             
             item.innerHTML = `
                 <div class="criteria-item-header">
-                    <span class="criteria-item-name">${criteria.name}</span>
+                    <span class="criteria-item-name">${escapeHtml(criteria.name)}</span>
                     <span class="criteria-item-status ${criteria.is_active ? '' : 'inactive'}">
                         ${criteria.is_active ? '当前使用' : '未使用'}
                     </span>
                 </div>
-                <div class="criteria-item-score">分数范围: ${criteria.min_score} - ${criteria.max_score}</div>
-                <div class="criteria-item-time">更新: ${new Date(criteria.updated_at).toLocaleString()}</div>
+                <div class="criteria-item-score">分数范围: ${escapeHtml(criteria.min_score)} - ${escapeHtml(criteria.max_score)}</div>
+                <div class="criteria-item-time">更新: ${escapeHtml(new Date(criteria.updated_at).toLocaleString())}</div>
             `;
             
             item.addEventListener('click', () => loadCriteriaForEdit(criteria.id));
