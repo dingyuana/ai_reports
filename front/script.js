@@ -581,6 +581,36 @@ document.addEventListener('DOMContentLoaded', () => {
             max_score: parseInt(maxScore)
         };
 
+        let progressPollInFlight = false;
+        const refreshGradingProgress = async () => {
+            if (progressPollInFlight) return;
+            progressPollInFlight = true;
+            try {
+                const progressResponse = await apiRequest(
+                    `${API_BASE_URL}/api/annotate/progress?directory=${encodeURIComponent(selectedDirectory)}`
+                );
+                if (!progressResponse || !progressResponse.ok) return;
+
+                const progress = await progressResponse.json();
+                if (progress.status === 'idle') return;
+
+                const total = Number(progress.total) || 0;
+                const completed = Number(progress.completed) || 0;
+                const pending = Number(progress.pending) || 0;
+                progressFill.style.width = total > 0
+                    ? `${Math.min(100, (completed / total) * 100)}%`
+                    : '0%';
+                progressText.textContent =
+                    `已批阅 ${completed} 个，未批阅 ${pending} 个`;
+            } catch (error) {
+                console.warn('获取批阅进度失败:', error);
+            } finally {
+                progressPollInFlight = false;
+            }
+        };
+        const progressPollTimer = window.setInterval(refreshGradingProgress, 1000);
+        refreshGradingProgress();
+
         try {
             const response = await apiRequest(`${API_BASE_URL}/api/annotate`, {
                 method: 'POST',
@@ -595,8 +625,17 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const result = await response.json();
             
-            progressFill.style.width = '100%';
-            progressText.textContent = '批阅完成';
+            const finalProgress = result.progress;
+            if (finalProgress) {
+                progressFill.style.width = finalProgress.total > 0
+                    ? `${Math.min(100, (finalProgress.completed / finalProgress.total) * 100)}%`
+                    : '100%';
+                progressText.textContent =
+                    `批阅${finalProgress.status === 'cancelled' ? '已中止' : '完成'}：已批阅 ${finalProgress.completed} 个，未批阅 ${finalProgress.pending} 个`;
+            } else {
+                progressFill.style.width = '100%';
+                progressText.textContent = '批阅完成';
+            }
             
             renderReportResults(result.documents);
             
@@ -622,6 +661,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('批阅失败: ' + error.message, 'error');
             }
         } finally {
+            window.clearInterval(progressPollTimer);
             reportLoadingEl.classList.add('hidden');
             submitGradingBtn.innerHTML = '<i class="fas fa-play"></i> 开始批阅';
             submitGradingBtn.disabled = false;
@@ -698,8 +738,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await apiRequest(`${API_BASE_URL}/api/download-graded?directory=${encodeURIComponent(directoryName)}`);
             
             if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.detail || '下载失败');
+                const responseText = await response.text();
+                let errorMessage = responseText || `HTTP ${response.status}`;
+                try {
+                    const errorData = JSON.parse(responseText);
+                    errorMessage = errorData.detail || errorMessage;
+                } catch {
+                    // Some server errors are plain text instead of JSON.
+                }
+                throw new Error(errorMessage);
             }
 
             const blob = await response.blob();

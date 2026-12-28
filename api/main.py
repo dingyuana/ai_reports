@@ -8,7 +8,8 @@ import os
 import logging
 import shutil
 import zipfile
-from utils.safe_paths import validate_archive_members
+from utils.request_utils import get_client_ip
+from utils.safe_paths import safe_child, safe_zip_basename, validate_archive_members
 import json
 from tempfile import NamedTemporaryFile
 
@@ -985,19 +986,17 @@ async def download_graded_directory(
 ):
     """压缩指定的已批阅目录并提供下载（仅普通用户）"""
     user_id = current_user["id"]
-    target_dir = os.path.join("graded_reports", str(user_id), directory)
-    if not os.path.isdir(target_dir):
-        raise HTTPException(status_code=404, detail="目录未找到")
+    user_reports_dir = safe_child("graded_reports", str(user_id), must_exist=True, want_dir=True)
+    target_dir = safe_child(user_reports_dir, directory, must_exist=True, want_dir=True)
 
-    # 临时zip文件路径
     temp_dir = "temp"
     os.makedirs(temp_dir, exist_ok=True)
-    # make_archive会自动添加.zip后缀，所以我们提供基础名
-    base_zip_name = os.path.join(temp_dir, f"{user_id}_{directory}")
+    base_zip_name = os.path.join(temp_dir, safe_zip_basename(f"{user_id}_{directory}"))
     zip_path = shutil.make_archive(base_zip_name, "zip", target_dir)
 
     def cleanup():
-        os.remove(zip_path)
+        if os.path.exists(zip_path):
+            os.remove(zip_path)
 
     return FileResponse(
         path=zip_path,

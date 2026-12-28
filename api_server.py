@@ -38,7 +38,8 @@ import shutil
 import zipfile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
-from utils.safe_paths import validate_archive_members
+from utils.request_utils import get_client_ip
+from utils.safe_paths import safe_child, safe_zip_basename, validate_archive_members
 
 # 导入数据库和用户管理模块
 from database import init_db_pool, close_db_pool, init_database, get_db_cursor
@@ -183,6 +184,7 @@ grading_system = GradingSystem(REPORTS_DIR, OUTPUT_DIR, API_CONFIG)
 
 # 用于跟踪批阅任务的字典
 grading_tasks = {}
+grading_progress = {}
 grading_tasks_lock = threading.Lock()
 
 # AI API 并发控制：限制同时向 AI 服务发送的请求数，防止触发限流
@@ -654,14 +656,12 @@ async def download_graded_directory(
 ):
     """压缩指定的已批阅目录并提供下载（仅普通用户）"""
     user_id = current_user["id"]
-    target_dir = os.path.join("graded_reports", str(user_id), directory)
-    if not os.path.isdir(target_dir):
-        raise HTTPException(status_code=404, detail="目录未找到")
+    user_reports_dir = safe_child("graded_reports", str(user_id), must_exist=True, want_dir=True)
+    target_dir = safe_child(user_reports_dir, directory, must_exist=True, want_dir=True)
 
     temp_dir = "temp"
     os.makedirs(temp_dir, exist_ok=True)
-    # make_archive会自动添加.zip后缀，所以我们提供基础名
-    base_zip_name = os.path.join(temp_dir, f"{user_id}_{directory}")
+    base_zip_name = os.path.join(temp_dir, safe_zip_basename(f"{user_id}_{directory}"))
     zip_path = shutil.make_archive(base_zip_name, "zip", target_dir)
 
     def cleanup():
@@ -670,15 +670,8 @@ async def download_graded_directory(
 
     log_manager.log_file_download(
         user_id=current_user["id"],
-        file_name=f"{safe_name}_graded.zip",
-        ip_address=get_client_ip(request),
-    )
-
-    # 记录下载日志
-    log_manager.log_file_download(
-        user_id=current_user["id"],
         file_name=f"{directory}_graded.zip",
-        ip_address=request.client.host,
+        ip_address=get_client_ip(request),
     )
 
     return FileResponse(
@@ -1555,6 +1548,7 @@ async def annotate_report(
         f"接收到批阅请求: 目录='{scan_model.directory}', 增加对号={scan_model.add_markings}, 增加评语={scan_model.ai_review}, 自动批分={scan_model.auto_grading}"
     )
 
+    task_key = None
     try:
         # 解码目录名称
         decoded_directory = unquote(scan_model.directory)
@@ -1598,6 +1592,12 @@ async def annotate_report(
             files_to_process = scan_report_files(scan_path)
 
             print(f"共找到 {len(files_to_process)} 个文件需要处理")
+            with grading_tasks_lock:
+                grading_progress[task_key] = {
+                    "total": len(files_to_process),
+                    "completed": 0,
+                    "status": "running",
+                }
 
             log_manager.log_grading_start(
                 user_id=current_user["id"],
@@ -1661,6 +1661,8 @@ async def annotate_report(
                                 continue
 
                             documents_content.append(result)
+                            with grading_tasks_lock:
+                                grading_progress[task_key]["completed"] += 1
 
                             if result.get("status") == "不合格":
                                 user_name = (
@@ -1693,10 +1695,14 @@ async def annotate_report(
                                     "ai_failed": False,
                                 }
                             )
+                            with grading_tasks_lock:
+                                grading_progress[task_key]["completed"] += 1
+
+                    await asyncio.sleep(0)
 
             if rate_limited_files and not cancel_event.is_set():
                 print(f"\n有 {len(rate_limited_files)} 个文件被限流，等待 10 秒后重试...")
-                time.sleep(10)
+                await asyncio.sleep(10)
 
                 with ThreadPoolExecutor(max_workers=1) as retry_executor:
                     retry_future_to_file = {
@@ -1721,6 +1727,8 @@ async def annotate_report(
                         try:
                             result = retry_future.result()
                             documents_content.append(result)
+                            with grading_tasks_lock:
+                                grading_progress[task_key]["completed"] += 1
                             print(f"重试文件 {filename} 完成，状态: {result.get('status')}")
                         except Exception as e:
                             print(f"重试文件 {filename} 失败: {str(e)}")
@@ -1736,6 +1744,8 @@ async def annotate_report(
                                     "ai_failed": False,
                                 }
                             )
+                            with grading_tasks_lock:
+                                grading_progress[task_key]["completed"] += 1
 
             # 如果任务被取消，添加中断标记
             if cancel_event.is_set():
@@ -1850,10 +1860,19 @@ async def annotate_report(
                 comprehensive_csv_filename = None
 
             # 返回结果
+            with grading_tasks_lock:
+                progress_state = grading_progress[task_key]
+                progress_state["status"] = "cancelled" if cancel_event.is_set() else "completed"
+                progress_snapshot = {
+                    **progress_state,
+                    "pending": max(0, progress_state["total"] - progress_state["completed"]),
+                }
+
             return {
                 "message": f"成功扫描了 {len([d for d in documents_content if d.get('status') != '中断'])} 个文档",
                 "failed_count": len(failed_reports),
                 "documents": documents_content,
+                "progress": progress_snapshot,
                 "csv_file": f"{decoded_directory}/{comprehensive_csv_filename}"
                 if comprehensive_csv_filename
                 else None,
@@ -1866,7 +1885,28 @@ async def annotate_report(
                     del grading_tasks[task_key]
 
     except Exception as e:
+        if task_key is not None:
+            with grading_tasks_lock:
+                if task_key in grading_progress:
+                    grading_progress[task_key]["status"] = "failed"
         raise HTTPException(status_code=500, detail=f"处理报告时出错: {str(e)}")
+
+
+@app.get("/api/annotate/progress")
+async def get_annotate_progress(
+    directory: str,
+    current_user: Dict[str, Any] = Depends(get_regular_user),
+):
+    decoded_directory = unquote(directory)
+    task_key = f"{current_user['id']}:{decoded_directory}"
+    with grading_tasks_lock:
+        progress = grading_progress.get(task_key)
+        if progress is None:
+            return {"total": 0, "completed": 0, "pending": 0, "status": "idle"}
+        return {
+            **progress,
+            "pending": max(0, progress["total"] - progress["completed"]),
+        }
 
 
 class CriteriaModel(BaseModel):
