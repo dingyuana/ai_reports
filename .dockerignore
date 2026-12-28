@@ -25,6 +25,7 @@ Thumbs.db
 .vscode/
 .idea/
 venv/
+.venv/
 env/
 .pyenv/
 .tox/
