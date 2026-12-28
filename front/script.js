@@ -122,16 +122,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let selectedDirectory = null;
     let gradingAbortController = null;
-    const reportTypeOverridesByDirectory = Object.create(null);
-    const reportTypeOptions = [
-        ['experiment_report', '实验/实训报告'],
-        ['nmg_experiment_report', '内民大实验报告'],
-        ['requirements_analysis', '需求分析书'],
-        ['technical_whitepaper', '技术白皮书'],
-        ['system_test_report', '系统测试报告'],
-        ['prompt_ai_daily', 'Prompt–AI 日报'],
-        ['custom_active', '当前自定义标准']
-    ];
 
     // 左侧面板元素
     const directoryListEl = document.getElementById('directory-list');
@@ -224,29 +214,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     const fileLi = document.createElement('li');
                     fileLi.className = 'tree-item is-file';
                     const safeFile = escapeHtml(file);
-                    const selectedType =
-                        reportTypeOverridesByDirectory[item.name]?.[file] || 'auto';
                     
                     const fileHtml = !isStudentReports 
                         ? `<a href="${API_BASE_URL}/graded_reports/${encodeURIComponent(item.name)}/${encodeURIComponent(file)}" target="_blank" rel="noopener noreferrer" class="name" title="${safeFile}">${safeFile}</a>`
                         : `<span class="name" title="${safeFile}">${safeFile}</span>`;
-                    const reportTypeSelectHtml = isStudentReports
-                        ? `<select class="report-type-select"
-                                aria-label="为 ${safeFile} 选择批阅模板"
-                                data-report-directory="${escapeHtml(item.name)}"
-                                data-report-filename="${safeFile}">
-                                <option value="auto" ${selectedType === 'auto' ? 'selected' : ''}>自动匹配</option>
-                                ${reportTypeOptions.map(([value, label]) =>
-                                    `<option value="${value}" ${selectedType === value ? 'selected' : ''}>${label}</option>`
-                                ).join('')}
-                           </select>`
-                        : '';
 
                     fileLi.innerHTML = `
                         <div class="tree-row">
                             <span class="icon file-icon"></span>
                             ${fileHtml}
-                            ${reportTypeSelectHtml}
                         </div>
                     `;
                     fileUl.appendChild(fileLi);
@@ -583,13 +559,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const type = document.createElement('p');
             const sourceLabel = {
-                generated: 'AI 推荐（确认后保存到标准库）',
                 builtin: '项目内置模板',
                 custom: '当前用户自定义标准',
                 unsupported: '不支持的文件格式'
             }[documentPreview.template_source] || '未知';
             type.textContent =
-                `匹配类型：${documentPreview.report_type_name}；` +
+                `所选标准：${documentPreview.report_type_name}；` +
                 `模板来源：${sourceLabel}`;
             item.appendChild(type);
 
@@ -662,10 +637,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let progressPollTimer = null;
         let gradingStarted = false;
-        submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在匹配模板...';
+        submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在预览模板...';
         submitGradingBtn.disabled = true;
         try {
             if (payload.ai_review || payload.auto_grading) {
+                const selectedCriteriaOption =
+                    criteriaSelectEl.options[criteriaSelectEl.selectedIndex];
+                if (!selectedCriteriaOption?.value) {
+                    throw new Error('请先在“标准选择”中选择一个应用于整批报告的模板');
+                }
+
                 const previewResponse = await apiRequest(
                     `${API_BASE_URL}/api/annotate/preview`,
                     {
@@ -673,9 +654,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             directory: gradingDirectory,
-                            selected_model: payload.selected_model,
-                            report_type_overrides:
-                                reportTypeOverridesByDirectory[gradingDirectory] || {}
+                            report_type: selectedCriteriaOption.dataset.reportType
+                                || 'custom_active'
                         })
                     }
                 );
@@ -989,22 +969,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- 全局事件委托 ---
-    document.body.addEventListener('change', (event) => {
-        const select = event.target.closest('.report-type-select');
-        if (!select) return;
-
-        const directory = select.dataset.reportDirectory;
-        const filename = select.dataset.reportFilename;
-        if (!reportTypeOverridesByDirectory[directory]) {
-            reportTypeOverridesByDirectory[directory] = Object.create(null);
-        }
-        if (select.value === 'auto') {
-            delete reportTypeOverridesByDirectory[directory][filename];
-        } else {
-            reportTypeOverridesByDirectory[directory][filename] = select.value;
-        }
-    });
-
     document.body.addEventListener('click', (event) => {
         const target = event.target;
         const row = target.closest('.tree-row');
@@ -1143,19 +1107,46 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function populateCriteriaSelect() {
-        const criteriaList = await fetchCriteriaList();
+        let catalog;
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/criteria/list`);
+            if (!response.ok) throw new Error('获取标准列表失败');
+            catalog = await response.json();
+        } catch (error) {
+            console.error('获取标准列表失败:', error);
+            showToast('获取标准列表失败: ' + error.message, 'error');
+            return;
+        }
+
+        const criteriaList = catalog.data || [];
         criteriaSelectEl.innerHTML = '<option value="" data-id="">选择批阅标准...</option>';
         
         criteriaList.forEach(criteria => {
             const option = document.createElement('option');
             option.value = criteria.name;
             option.dataset.id = criteria.id;
+            option.dataset.kind = 'saved';
+            option.dataset.reportType = criteria.report_type || 'custom_active';
             option.textContent = criteria.is_active ? `${criteria.name} (当前)` : criteria.name;
             if (criteria.is_active) {
                 option.selected = true;
             }
             criteriaSelectEl.appendChild(option);
         });
+
+        if (catalog.templates?.length) {
+            const templateGroup = document.createElement('optgroup');
+            templateGroup.label = '报告类型模板';
+            catalog.templates.forEach(template => {
+                const option = document.createElement('option');
+                option.value = `template:${template.report_type}`;
+                option.dataset.kind = 'template';
+                option.dataset.reportType = template.report_type;
+                option.textContent = template.name;
+                templateGroup.appendChild(option);
+            });
+            criteriaSelectEl.appendChild(templateGroup);
+        }
     }
 
     function renderCriteriaList(criteriaList) {
@@ -1324,6 +1315,25 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function handleActivateBuiltinTemplate(reportType) {
+        try {
+            const response = await apiRequest(
+                `${API_BASE_URL}/api/criteria/templates/${encodeURIComponent(reportType)}/activate`,
+                { method: 'POST' }
+            );
+            if (!response.ok) throw new Error('激活模板失败');
+
+            const data = await response.json();
+            showToast(data.message, 'success');
+            await refreshCriteriaManager();
+            await populateCriteriaSelect();
+            await fetchAndSetCriteria();
+        } catch (error) {
+            console.error('激活内置模板失败:', error);
+            showToast('激活模板失败: ' + error.message, 'error');
+        }
+    }
+
     async function refreshCriteriaManager() {
         const criteriaList = await fetchCriteriaList();
         renderCriteriaList(criteriaList);
@@ -1359,10 +1369,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     criteriaSelectEl.addEventListener('change', async () => {
         const selectedOption = criteriaSelectEl.options[criteriaSelectEl.selectedIndex];
-        const criteriaId = selectedOption.dataset.id;
-        
-        if (criteriaId) {
-            await handleActivateCriteria(criteriaId);
+        if (selectedOption.dataset.kind === 'template') {
+            submitGradingBtn.disabled = true;
+            try {
+                await handleActivateBuiltinTemplate(selectedOption.dataset.reportType);
+            } finally {
+                submitGradingBtn.disabled = false;
+            }
+        } else if (selectedOption.dataset.id) {
+            const criteriaId = selectedOption.dataset.id;
+            submitGradingBtn.disabled = true;
+            try {
+                await handleActivateCriteria(criteriaId);
+            } finally {
+                submitGradingBtn.disabled = false;
+            }
         }
     });
 

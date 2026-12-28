@@ -18,23 +18,56 @@ class ReportTemplateSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("需求分析书", api_server.REPORT_TEMPLATES["requirements_analysis"])
         self.assertIn("系统测试报告", api_server.REPORT_TEMPLATES["system_test_report"])
 
-    def test_report_type_detection_prefers_specific_types(self):
-        examples = {
-            ("学生每日Prompt-AI.pdf", "AI回答考核"): "prompt_ai_daily",
-            ("项目文档.pdf", "大学系统测试报告"): "system_test_report",
-            ("技术白皮书.pdf", "技术方案"): "technical_whitepaper",
-            ("需求分析书.pdf", "项目需求"): "requirements_analysis",
-            ("报告.pdf", "内蒙古民族大学实验报告"): "nmg_experiment_report",
-            ("实验报告.pdf", "实验目的、实验步骤和结果"): "experiment_report",
-            ("说明.pdf", "没有明确类型"): None,
-        }
-        for (filename, content), expected in examples.items():
-            with self.subTest(filename=filename):
-                self.assertEqual(
-                    api_server.detect_report_type(filename, content), expected
-                )
+    async def test_criteria_list_exposes_unsaved_builtin_templates(self):
+        with patch.object(api_server.config_manager, "get_all_criteria", return_value=[]):
+            result = await api_server.get_criteria_list({"id": 9})
 
-    async def test_preview_matches_builtin_and_generates_unknown_template(self):
+        self.assertEqual(result["data"], [])
+        self.assertEqual(
+            {template["report_type"] for template in result["templates"]},
+            set(api_server.REPORT_TEMPLATES),
+        )
+
+    async def test_saved_builtin_template_is_not_duplicated_in_template_options(self):
+        saved_template = {
+            "id": 123,
+            "name": "内置模板 - 技术白皮书",
+            "criteria": api_server.REPORT_TEMPLATES["technical_whitepaper"],
+            "is_active": True,
+        }
+        with patch.object(
+            api_server.config_manager, "get_all_criteria", return_value=[saved_template]
+        ):
+            result = await api_server.get_criteria_list({"id": 9})
+
+        self.assertEqual(result["data"][0]["report_type"], "technical_whitepaper")
+        self.assertNotIn(
+            "technical_whitepaper",
+            {template["report_type"] for template in result["templates"]},
+        )
+
+    async def test_activating_builtin_template_saves_and_activates_it(self):
+        with (
+            patch.object(api_server.config_manager, "get_all_criteria", return_value=[]),
+            patch.object(
+                api_server.config_manager, "create_criteria", return_value=123
+            ) as create_criteria,
+            patch.object(
+                api_server.config_manager, "set_active_criteria", return_value=True
+            ) as set_active,
+        ):
+            result = await api_server.activate_builtin_criteria(
+                "technical_whitepaper", {"id": 9, "username": "tester"}
+            )
+
+        self.assertEqual(result["message"], "已激活批阅模板：技术白皮书")
+        self.assertEqual(
+            create_criteria.call_args.kwargs["criteria"],
+            api_server.REPORT_TEMPLATES["technical_whitepaper"],
+        )
+        set_active.assert_called_once_with(9, 123)
+
+    async def test_preview_applies_manually_selected_template_to_whole_batch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             report_dir = root / "student_reports" / "9" / "batch"
@@ -42,33 +75,54 @@ class ReportTemplateSelectionTests(unittest.IsolatedAsyncioTestCase):
             files = [
                 ("requirements.pdf", str(report_dir / "requirements.pdf")),
                 ("manual.pdf", str(report_dir / "manual.pdf")),
-                ("custom.pdf", str(report_dir / "custom.pdf")),
                 ("unknown.pdf", str(report_dir / "unknown.pdf")),
+                ("notes.txt", str(report_dir / "notes.txt")),
             ]
-            contents = {
-                "requirements.pdf": "需求分析书：项目目标、功能需求和验收标准。",
-                "manual.pdf": "普通文档内容，由用户手动选择模板。",
-                "custom.pdf": "当前用户自定义标准的手动覆盖。",
-                "unknown.pdf": "某种新的项目交付文档，尚无对应类型。",
-            }
-            generated = "# 新类型评分标准\n" + "评分维度及可执行评分细则。" * 20
-
-            async def extract_content(_extractor, filename, _path):
-                return contents[filename]
-
-            async def generate_template(*_args, **_kwargs):
-                return generated
 
             preview_store = {}
             with contextlib.chdir(root):
                 with (
                     patch.object(api_server, "scan_report_files", return_value=files),
-                    patch.object(
-                        api_server, "run_in_threadpool", new=extract_content
-                    ),
-                    patch.object(
-                        api_server, "invoke_ark_model", new=generate_template
-                    ),
+                    patch.object(api_server, "invoke_ark_model") as generate_template,
+                    patch.object(api_server, "grading_previews", preview_store),
+                ):
+                    result = await api_server.preview_annotate_report(
+                        api_server.AnnotatePreviewModel(
+                            directory="batch",
+                            report_type="technical_whitepaper",
+                        ),
+                        {"id": 9, "username": "tester"},
+                    )
+
+            previews = {
+                document["filename"]: document for document in result["documents"]
+            }
+            for filename in ("requirements.pdf", "manual.pdf", "unknown.pdf"):
+                self.assertEqual(
+                    previews[filename]["report_type"], "technical_whitepaper"
+                )
+                self.assertEqual(
+                    previews[filename]["criteria"],
+                    api_server.REPORT_TEMPLATES["technical_whitepaper"],
+                )
+                self.assertEqual(previews[filename]["template_source"], "builtin")
+            self.assertEqual(previews["notes.txt"]["template_source"], "unsupported")
+            generate_template.assert_not_called()
+            self.assertIn(result["preview_token"], preview_store)
+
+    async def test_preview_uses_current_custom_standard_for_whole_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / "student_reports" / "9" / "batch"
+            report_dir.mkdir(parents=True)
+            files = [
+                ("first.pdf", str(report_dir / "first.pdf")),
+                ("second.docx", str(report_dir / "second.docx")),
+            ]
+            preview_store = {}
+            with contextlib.chdir(root):
+                with (
+                    patch.object(api_server, "scan_report_files", return_value=files),
                     patch.object(
                         api_server.config_manager,
                         "get_criteria_with_score_range",
@@ -79,30 +133,15 @@ class ReportTemplateSelectionTests(unittest.IsolatedAsyncioTestCase):
                     result = await api_server.preview_annotate_report(
                         api_server.AnnotatePreviewModel(
                             directory="batch",
-                            report_type_overrides={
-                                "manual.pdf": "technical_whitepaper",
-                                "custom.pdf": "custom_active",
-                            },
+                            report_type="custom_active",
                         ),
                         {"id": 9, "username": "tester"},
                     )
 
-            previews = {
-                document["filename"]: document for document in result["documents"]
-            }
             self.assertEqual(
-                previews["requirements.pdf"]["report_type"],
-                "requirements_analysis",
+                [document["criteria"] for document in result["documents"]],
+                ["当前用户标准", "当前用户标准"],
             )
-            self.assertEqual(
-                previews["manual.pdf"]["report_type"],
-                "technical_whitepaper",
-            )
-            self.assertEqual(previews["custom.pdf"]["template_source"], "custom")
-            self.assertEqual(previews["custom.pdf"]["criteria"], "当前用户标准")
-            self.assertEqual(previews["unknown.pdf"]["template_source"], "generated")
-            self.assertEqual(previews["unknown.pdf"]["criteria"], generated)
-            self.assertIn(result["preview_token"], preview_store)
 
     async def test_grading_requires_confirmed_preview_token(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -111,13 +111,6 @@ class ReportRetriesTests(unittest.IsolatedAsyncioTestCase):
                 }
                 for filename, _ in files
             }
-            preview_templates["good.pdf"] = {
-                "report_type": "generated",
-                "report_type_name": "AI 推荐模板",
-                "criteria": "AI生成的推荐模板内容",
-                "template_source": "generated",
-                "generated_template_name": "AI推荐模板 - good",
-            }
             with contextlib.chdir(root):
                 with (
                     patch.object(api_server, "GRADED_DIR", str(root / "graded")),
@@ -159,13 +152,7 @@ class ReportRetriesTests(unittest.IsolatedAsyncioTestCase):
                         ),
                         {"id": 7, "username": "tester"},
                     )
-            save_generated_template.assert_called_once_with(
-                user_id=7,
-                name="AI推荐模板 - good",
-                criteria="AI生成的推荐模板内容",
-                min_score=60,
-                max_score=95,
-            )
+            save_generated_template.assert_not_called()
 
             self.assertEqual(attempts, {
                 "good.pdf": 1,

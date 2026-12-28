@@ -5,7 +5,7 @@
 | 序号 | 接口 | 方法 | 描述 | 状态 |
 |------|------|------|------|------|
 | 1 | /api/upload | POST | 上传报告文件 | 已实现 |
-| 2 | /api/annotate/preview | POST | 批阅前匹配或生成模板并预览 | 已实现 |
+| 2 | /api/annotate/preview | POST | 批阅前预览用户选择的模板 | 已实现 |
 | 3 | /api/annotate | POST | 使用已确认的模板批阅报告 | 已实现 |
 | 4 | /api/download/{filename} | GET | 下载报告文件 | 已实现 |
 | 5 | /api/download/annotated/{filename} | GET | 下载批注版报告 | 已实现 |
@@ -26,25 +26,21 @@
   }
   ```
 
-### 2. 批阅前匹配或生成模板
+### 2. 批阅前预览手动选择的模板
 - **URL**: `/api/annotate/preview`
 - **方法**: `POST`
 - **请求体**:
   ```json
   {
     "directory": "待批阅目录",
-    "selected_model": "thudm/glm-z1-9b-0414",
-    "report_type_overrides": {
-      "report.pdf": "requirements_analysis"
-    }
+    "report_type": "requirements_analysis"
   }
   ```
 - **说明**:
-  1. 系统根据文件名和报告内容匹配 `prompt.md` 中的内置模板。
-  2. 左侧文件列表可为单个报告手动指定内置类型或当前自定义标准；未指定时自动匹配。
-  3. 无法匹配时，系统使用所选模型生成推荐模板。
-  4. 此接口只预检，不开始批阅；用户确认后再调用 `/api/annotate`。
-- **响应**包含一次性 `preview_token` 和每份报告匹配到的模板内容：
+  1. `report_type` 必须由用户从标准选择中指定，支持 `prompt.md` 内置类型或 `custom_active`。
+  2. 所选标准应用于目录中的全部报告，不执行类型自动识别或 AI 模板生成。
+  3. 此接口只预览，不开始批阅；用户确认后再调用 `/api/annotate`。
+- **响应**包含一次性 `preview_token` 和应用于每份报告的模板内容：
   ```json
   {
     "preview_token": "一次性确认令牌",
@@ -111,7 +107,7 @@
   5. `failed_count`表示不合格或最终处理失败的报告数量
   6. `csv_file`表示综合评分CSV文件的路径；生成失败时为null
   7. 必须提交预检返回的 `preview_token`；过期或已使用时须重新预检确认
-  8. 用户确认后，AI 生成的推荐标准会保存到其批阅标准列表
+  8. 预检时用户选择的同一模板应用于本批次所有受支持的报告
   9. AI评估失败的报告会在首轮全部完成后自动重试，最多额外重试3次；每份报告最终结果仅保留最后一次尝试
   10. `progress`包含总数、已完成数、未完成数（`pending`）和任务状态；重试中的报告保持为未完成
 
