@@ -652,9 +652,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${report.score}分</span>
                 </div>
                 <div class="details">
-                    <p><strong>状态:</strong> ${report.status}</p>
-                    <p><strong>文件类型:</strong> ${report.type}</p>
-                    <p><strong>文件大小:</strong> ${(report.size / 1024).toFixed(2)} KB</p>
+                    <p><strong>状态:</strong> ${escapeHtml(report.status)}</p>
+                    <p><strong>文件类型:</strong> ${escapeHtml(report.type)}</p>
+                    <p><strong>文件大小:</strong> ${safeSize.toFixed(2)} KB</p>
                 </div>
                 <div class="comments">
                     <strong>AI评语:</strong>

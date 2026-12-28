@@ -1,7 +1,6 @@
 import logging
 from config import LOG_CONFIG
 
-# 配置日志
 logging.basicConfig(**LOG_CONFIG)
 logger = logging.getLogger(__name__)
 

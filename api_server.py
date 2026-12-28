@@ -6,6 +6,7 @@ import time
 import threading
 import httpx
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import unquote
 from fastapi import (
     FastAPI,
@@ -35,7 +36,7 @@ from grade_single_student import grade_single_student
 from fastapi.staticfiles import StaticFiles
 import shutil
 import zipfile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
 # 导入数据库和用户管理模块
@@ -656,7 +657,6 @@ async def download_graded_directory(
     if not os.path.isdir(target_dir):
         raise HTTPException(status_code=404, detail="目录未找到")
 
-    # 临时zip文件路径
     temp_dir = "temp"
     os.makedirs(temp_dir, exist_ok=True)
     # make_archive会自动添加.zip后缀，所以我们提供基础名
@@ -664,7 +664,14 @@ async def download_graded_directory(
     zip_path = shutil.make_archive(base_zip_name, "zip", target_dir)
 
     def cleanup():
-        os.remove(zip_path)
+        if os.path.exists(zip_path):
+            os.remove(zip_path)
+
+    log_manager.log_file_download(
+        user_id=current_user["id"],
+        file_name=f"{safe_name}_graded.zip",
+        ip_address=get_client_ip(request),
+    )
 
     # 记录下载日志
     log_manager.log_file_download(
