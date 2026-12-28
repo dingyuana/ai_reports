@@ -190,6 +190,16 @@ grading_tasks_lock = threading.Lock()
 # AI API 并发控制：限制同时向 AI 服务发送的请求数，防止触发限流
 MAX_CONCURRENT_AI = int(os.getenv("MAX_CONCURRENT_AI", "3"))
 ai_api_semaphore = threading.Semaphore(MAX_CONCURRENT_AI)
+MAX_REPORT_RETRIES = 3
+RETRYABLE_REPORT_STATUSES = {"未知", "处理失败", "转换失败", "重试失败", "rate_limited"}
+
+
+def is_retryable_report_result(result: Dict[str, Any]) -> bool:
+    return (
+        result.get("ai_failed") is True
+        or result.get("retry") is True
+        or result.get("status") in RETRYABLE_REPORT_STATUSES
+    )
 
 
 # 认证相关的Pydantic模型
@@ -1119,6 +1129,8 @@ def process_single_file(
 
     # 如果需要调用模型，执行正常流程
     if need_ai_processing:
+        score_recorded = False
+        score = 0
         try:
             # 先将Word文件转换为PDF，然后从PDF中提取文本
             if ext in [".doc", ".docx"]:
@@ -1398,6 +1410,7 @@ def process_single_file(
                     writer.writerow(
                         {"学号": student_id, "姓名": user_name, "分数": score}
                     )
+                    score_recorded = True
 
             # 为PDF和Word文档都生成批阅后的文件（目录已提前创建）
 
@@ -1507,19 +1520,21 @@ def process_single_file(
                 "comments": comments,
                 "size": os.path.getsize(file_path),
                 "ai_failed": ai_failed,
+                "score_recorded": score_recorded,
             }
 
         except Exception as e:
-            print(f"评估过程中出错: {str(e)}")
+            logger.exception("报告 %s 评估过程中出错", filename)
             return {
                 "filename": filename,
                 "type": "PDF" if ext == ".pdf" else "Word",
                 "content": content[:500],
                 "status": "未知",
-                "score": 0,
-                "comments": "评估过程中出错",
+                "score": score,
+                "comments": f"评估过程中出错: {e}",
                 "size": os.path.getsize(file_path),
                 "ai_failed": False,
+                "score_recorded": score_recorded,
             }
 
     return {
@@ -1573,7 +1588,9 @@ async def annotate_report(
         try:
             # 存储文档内容和评估结果
             documents_content = []
-            failed_reports = []
+            report_indexes = {}
+            terminal_reports = set()
+            retry_candidates = {}
 
             # 提前创建graded_reports_dir目录，用于存储临时文件
             graded_reports_dir = os.path.join(
@@ -1587,6 +1604,32 @@ async def annotate_report(
 
             # 创建线程锁，用于CSV文件写入的线程安全
             qualified_csv_lock = threading.Lock()
+
+            qualified_csv_path = os.path.join(output_subdir, "合格报告分数.csv")
+            previous_score_rows = []
+            if os.path.isfile(qualified_csv_path):
+                with open(qualified_csv_path, newline="", encoding="utf-8-sig") as csvfile:
+                    previous_score_rows = list(csv.DictReader(csvfile))
+
+            def mark_report_completed(filename):
+                if filename in terminal_reports:
+                    return
+                terminal_reports.add(filename)
+                with grading_tasks_lock:
+                    grading_progress[task_key]["completed"] += 1
+
+            def record_report_result(filename, file_path, result):
+                if filename in report_indexes:
+                    documents_content[report_indexes[filename]] = result
+                else:
+                    report_indexes[filename] = len(documents_content)
+                    documents_content.append(result)
+
+                if is_retryable_report_result(result):
+                    retry_candidates[filename] = file_path
+                    return True
+                mark_report_completed(filename)
+                return False
 
             # 收集所有需要处理的文件
             files_to_process = scan_report_files(scan_path)
@@ -1608,8 +1651,6 @@ async def annotate_report(
             )
 
             from concurrent.futures import as_completed, wait, FIRST_COMPLETED
-
-            rate_limited_files = []
 
             with ThreadPoolExecutor(max_workers=1) as executor:
                 future_to_file = {
@@ -1654,36 +1695,19 @@ async def annotate_report(
                         filename, file_path = future_to_file[completed_future]
                         try:
                             result = completed_future.result()
-
-                            if result.get("status") == "rate_limited":
-                                rate_limited_files.append((filename, file_path))
-                                print(f"文件 {filename} 被限流，加入重试队列")
-                                continue
-
-                            documents_content.append(result)
-                            with grading_tasks_lock:
-                                grading_progress[task_key]["completed"] += 1
-
-                            if result.get("status") == "不合格":
-                                user_name = (
-                                    filename.split("_")[0]
-                                    if "_" in filename
-                                    else filename.split(".")[0]
-                                )
-                                failed_reports.append(
-                                    {
-                                        "username": user_name,
-                                        "status": "不合格",
-                                        "filename": filename,
-                                    }
+                            if record_report_result(filename, file_path, result):
+                                print(
+                                    f"文件 {filename} 首轮批阅失败，加入整批完成后的重试队列"
                                 )
 
                             print(
                                 f"文件 {filename} 处理完成，状态: {result.get('status')}"
                             )
                         except Exception as e:
-                            print(f"文件 {filename} 处理失败: {str(e)}")
-                            documents_content.append(
+                            logger.exception("报告 %s 批阅任务异常", filename)
+                            record_report_result(
+                                filename,
+                                file_path,
                                 {
                                     "filename": filename,
                                     "type": "Unknown",
@@ -1691,19 +1715,33 @@ async def annotate_report(
                                     "status": "处理失败",
                                     "score": 0,
                                     "comments": str(e),
+                                    "error": str(e),
                                     "size": os.path.getsize(file_path),
                                     "ai_failed": False,
-                                }
+                                },
                             )
-                            with grading_tasks_lock:
-                                grading_progress[task_key]["completed"] += 1
 
                     await asyncio.sleep(0)
 
-            if rate_limited_files and not cancel_event.is_set():
-                print(f"\n有 {len(rate_limited_files)} 个文件被限流，等待 10 秒后重试...")
-                await asyncio.sleep(10)
+            pending_retries = retry_candidates
+            for retry_attempt in range(1, MAX_REPORT_RETRIES + 1):
+                if not pending_retries or cancel_event.is_set():
+                    break
 
+                has_rate_limited = any(
+                    documents_content[report_indexes[filename]].get("status")
+                    == "rate_limited"
+                    for filename in pending_retries
+                )
+                retry_delay = 10 if has_rate_limited else 2
+                print(
+                    f"整批首轮完成，开始第 {retry_attempt}/{MAX_REPORT_RETRIES} 轮失败报告重试"
+                    f"（{len(pending_retries)} 份，等待 {retry_delay} 秒）"
+                )
+                await asyncio.sleep(retry_delay)
+
+                retry_queue = pending_retries
+                pending_retries = {}
                 with ThreadPoolExecutor(max_workers=1) as retry_executor:
                     retry_future_to_file = {
                         retry_executor.submit(
@@ -1719,33 +1757,47 @@ async def annotate_report(
                             current_user["id"],
                             cancel_event,
                         ): (filename, file_path)
-                        for filename, file_path in rate_limited_files
+                        for filename, file_path in retry_queue.items()
                     }
 
                     for retry_future in as_completed(retry_future_to_file):
                         filename, file_path = retry_future_to_file[retry_future]
+                        if cancel_event.is_set():
+                            break
                         try:
                             result = retry_future.result()
-                            documents_content.append(result)
-                            with grading_tasks_lock:
-                                grading_progress[task_key]["completed"] += 1
-                            print(f"重试文件 {filename} 完成，状态: {result.get('status')}")
                         except Exception as e:
-                            print(f"重试文件 {filename} 失败: {str(e)}")
-                            documents_content.append(
-                                {
-                                    "filename": filename,
-                                    "type": "Unknown",
-                                    "content": "",
-                                    "status": "重试失败",
-                                    "score": 0,
-                                    "comments": str(e),
-                                    "size": os.path.getsize(file_path),
-                                    "ai_failed": False,
-                                }
+                            logger.exception(
+                                "报告 %s 第 %s 轮重试任务异常", filename, retry_attempt
                             )
-                            with grading_tasks_lock:
-                                grading_progress[task_key]["completed"] += 1
+                            result = {
+                                "filename": filename,
+                                "type": "Unknown",
+                                "content": "",
+                                "status": "重试失败",
+                                "score": 0,
+                                "comments": str(e),
+                                "error": str(e),
+                                "size": os.path.getsize(file_path),
+                                "ai_failed": False,
+                            }
+
+                        result["retry_attempts"] = retry_attempt
+                        if record_report_result(filename, file_path, result):
+                            pending_retries[filename] = file_path
+                            print(
+                                f"报告 {filename} 第 {retry_attempt} 轮仍失败: "
+                                f"{result.get('comments', result.get('status'))}"
+                            )
+                        else:
+                            print(
+                                f"报告 {filename} 第 {retry_attempt} 轮重试成功"
+                            )
+                        await asyncio.sleep(0)
+
+            if not cancel_event.is_set():
+                for filename in pending_retries:
+                    mark_report_completed(filename)
 
             # 如果任务被取消，添加中断标记
             if cancel_event.is_set():
@@ -1761,6 +1813,42 @@ async def annotate_report(
                         "ai_failed": False,
                     }
                 )
+
+            if not cancel_event.is_set():
+                with qualified_csv_lock:
+                    with open(
+                        qualified_csv_path, "w", newline="", encoding="utf-8-sig"
+                    ) as csvfile:
+                        fieldnames = ["学号", "姓名", "分数"]
+                        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+                        writer.writeheader()
+                        writer.writerows(
+                            {
+                                field: row.get(field, "")
+                                for field in fieldnames
+                            }
+                            for row in previous_score_rows
+                        )
+
+                        for doc in documents_content:
+                            if not doc.get("score_recorded"):
+                                continue
+
+                            filename = doc["filename"]
+                            parts = filename.split("-")
+                            if len(parts) >= 3:
+                                student_id = parts[1]
+                                student_name = parts[2].split(".")[0]
+                            else:
+                                student_name = filename.split(".")[0]
+                                student_id = student_name
+                            writer.writerow(
+                                {
+                                    "学号": student_id,
+                                    "姓名": student_name,
+                                    "分数": doc.get("score", 0),
+                                }
+                            )
 
             # 创建综合报告CSV文件，包含所有报告的详细信息
             comprehensive_csv_filename = None
@@ -1870,7 +1958,19 @@ async def annotate_report(
 
             return {
                 "message": f"成功扫描了 {len([d for d in documents_content if d.get('status') != '中断'])} 个文档",
-                "failed_count": len(failed_reports),
+                "failed_count": sum(
+                    doc.get("status")
+                    in {
+                        "未知",
+                        "处理失败",
+                        "转换失败",
+                        "重试失败",
+                        "rate_limited",
+                        "不合格",
+                    }
+                    or doc.get("ai_failed") is True
+                    for doc in documents_content
+                ),
                 "documents": documents_content,
                 "progress": progress_snapshot,
                 "csv_file": f"{decoded_directory}/{comprehensive_csv_filename}"
