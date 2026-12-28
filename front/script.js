@@ -1,5 +1,12 @@
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE_URL = window.location.origin;
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
 
     // 检查登录状态
     const token = localStorage.getItem('access_token');
@@ -639,18 +646,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         reports.forEach(report => {
             const isQualified = report.status === '合格';
+            const safeSize = Number.isFinite(Number(report.size))
+                ? Math.max(0, Number(report.size)) / 1024
+                : 0;
             const card = document.createElement('div');
             card.className = `report-card ${isQualified ? 'qualified' : 'unqualified'}`;
-            
-            const safeComments = report.comments ? report.comments.replace(/[<>&]/g, (match) => {
-                const escapeMap = {'<': '&lt;', '>': '&gt;', '&': '&amp;'};
-                return escapeMap[match];
-            }) : '无';
-            
+
             card.innerHTML = `
                 <div class="report-card-header">
-                    <h3>${report.filename}</h3>
-                    <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${report.score}分</span>
+                    <h3>${escapeHtml(report.filename)}</h3>
+                    <span class="score ${isQualified ? 'qualified' : 'unqualified'}">${escapeHtml(report.score)}分</span>
                 </div>
                 <div class="details">
                     <p><strong>状态:</strong> ${escapeHtml(report.status)}</p>
@@ -659,15 +664,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
                 <div class="comments">
                     <strong>AI评语:</strong>
-                    <p>${safeComments}</p>
+                    <p>${escapeHtml(report.comments || '无')}</p>
                 </div>
                 <div class="report-card-actions">
-                    <button class="btn btn-outline btn-sm" onclick="window.open('${API_BASE_URL}/graded_reports/${selectedDirectory}/${report.filename}', '_blank')">
+                    <button class="btn btn-outline btn-sm view-report-btn">
                         <i class="fas fa-eye"></i>
                         查看
                     </button>
                 </div>
             `;
+            const viewButton = card.querySelector('.view-report-btn');
+            const reportUrl = new URL(
+                `/graded_reports/${encodeURIComponent(selectedDirectory)}/${encodeURIComponent(report.filename)}`,
+                API_BASE_URL
+            );
+            viewButton.addEventListener('click', () => {
+                window.open(reportUrl.href, '_blank', 'noopener,noreferrer');
+            });
             reportListEl.appendChild(card);
         });
     }
