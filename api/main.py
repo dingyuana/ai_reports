@@ -8,6 +8,7 @@ import os
 import logging
 import shutil
 import zipfile
+from utils.safe_paths import validate_archive_members
 import json
 from tempfile import NamedTemporaryFile
 
@@ -407,7 +408,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
 
     if ext == ".zip":
         with zipfile.ZipFile(archive_path, "r") as zip_ref:
-            file_count = len([f for f in zip_ref.namelist() if not f.endswith("/")])
+            names = zip_ref.namelist()
+            validate_archive_members(names)
+            file_count = len([f for f in names if not f.endswith("/")])
             zip_ref.extractall(extract_path)
         return file_count
 
@@ -420,8 +423,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
                 detail="服务器未安装 py7zr 库，无法解压 7z 文件，请改用 zip 格式",
             )
         with py7zr.SevenZipFile(archive_path, mode="r") as z:
-            z.extractall(extract_path)
             names = z.getnames()
+            validate_archive_members(names)
+            z.extractall(extract_path)
         return len([n for n in names if not n.endswith("/")])
 
     elif ext == ".rar":
@@ -438,7 +442,9 @@ def _extract_archive(archive_path: str, extract_path: str) -> int:
                 detail="服务器缺少 unrar/7z 工具，无法解压 rar 文件，请改用 zip 或 7z 格式",
             )
         with rarfile.RarFile(archive_path) as rf:
-            file_count = len([f for f in rf.namelist() if not f.endswith("/")])
+            names = rf.namelist()
+            validate_archive_members(names)
+            file_count = len([f for f in names if not f.endswith("/")])
             rf.extractall(extract_path)
         return file_count
 
