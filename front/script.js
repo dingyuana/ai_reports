@@ -122,6 +122,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let selectedDirectory = null;
     let gradingAbortController = null;
+    const reportTypeOverridesByDirectory = Object.create(null);
+    const reportTypeOptions = [
+        ['experiment_report', '实验/实训报告'],
+        ['nmg_experiment_report', '内民大实验报告'],
+        ['requirements_analysis', '需求分析书'],
+        ['technical_whitepaper', '技术白皮书'],
+        ['system_test_report', '系统测试报告'],
+        ['prompt_ai_daily', 'Prompt–AI 日报'],
+        ['custom_active', '当前自定义标准']
+    ];
 
     // 左侧面板元素
     const directoryListEl = document.getElementById('directory-list');
@@ -156,6 +166,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const gradingProgress = document.getElementById('grading-progress');
     const progressFill = gradingProgress.querySelector('.progress-fill');
     const progressText = gradingProgress.querySelector('.progress-text');
+    const templatePreviewModal = document.getElementById('template-preview-modal');
+    const templatePreviewList = document.getElementById('template-preview-list');
+    const templatePreviewConfirmBtn = document.getElementById('template-preview-confirm');
+    const templatePreviewCancelBtn = document.getElementById('template-preview-cancel');
+    const templatePreviewCloseBtn = document.getElementById('template-preview-close');
 
     /**
      * 通用函数：创建文件/目录树
@@ -208,15 +223,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 item.files.forEach(file => {
                     const fileLi = document.createElement('li');
                     fileLi.className = 'tree-item is-file';
+                    const safeFile = escapeHtml(file);
+                    const selectedType =
+                        reportTypeOverridesByDirectory[item.name]?.[file] || 'auto';
                     
                     const fileHtml = !isStudentReports 
-                        ? `<a href="${API_BASE_URL}/graded_reports/${item.name}/${file}" target="_blank" class="name" title="${file}">${file}</a>`
-                        : `<span class="name" title="${file}">${file}</span>`;
+                        ? `<a href="${API_BASE_URL}/graded_reports/${encodeURIComponent(item.name)}/${encodeURIComponent(file)}" target="_blank" rel="noopener noreferrer" class="name" title="${safeFile}">${safeFile}</a>`
+                        : `<span class="name" title="${safeFile}">${safeFile}</span>`;
+                    const reportTypeSelectHtml = isStudentReports
+                        ? `<select class="report-type-select"
+                                aria-label="为 ${safeFile} 选择批阅模板"
+                                data-report-directory="${escapeHtml(item.name)}"
+                                data-report-filename="${safeFile}">
+                                <option value="auto" ${selectedType === 'auto' ? 'selected' : ''}>自动匹配</option>
+                                ${reportTypeOptions.map(([value, label]) =>
+                                    `<option value="${value}" ${selectedType === value ? 'selected' : ''}>${label}</option>`
+                                ).join('')}
+                           </select>`
+                        : '';
 
                     fileLi.innerHTML = `
                         <div class="tree-row">
                             <span class="icon file-icon"></span>
                             ${fileHtml}
+                            ${reportTypeSelectHtml}
                         </div>
                     `;
                     fileUl.appendChild(fileLi);
@@ -541,6 +571,67 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
     
+    function confirmTemplatePreview(preview) {
+        templatePreviewList.innerHTML = '';
+        preview.documents.forEach(documentPreview => {
+            const item = document.createElement('article');
+            item.className = 'template-preview-item';
+
+            const title = document.createElement('h3');
+            title.textContent = documentPreview.filename;
+            item.appendChild(title);
+
+            const type = document.createElement('p');
+            const sourceLabel = {
+                generated: 'AI 推荐（确认后保存到标准库）',
+                builtin: '项目内置模板',
+                custom: '当前用户自定义标准',
+                unsupported: '不支持的文件格式'
+            }[documentPreview.template_source] || '未知';
+            type.textContent =
+                `匹配类型：${documentPreview.report_type_name}；` +
+                `模板来源：${sourceLabel}`;
+            item.appendChild(type);
+
+            if (documentPreview.criteria) {
+                const details = document.createElement('details');
+                const summary = document.createElement('summary');
+                summary.textContent = '查看批阅模板';
+                const templateText = document.createElement('pre');
+                templateText.textContent = documentPreview.criteria;
+                details.append(summary, templateText);
+                item.appendChild(details);
+            }
+            templatePreviewList.appendChild(item);
+        });
+
+        templatePreviewModal.classList.remove('hidden');
+        return new Promise(resolve => {
+            const finish = confirmed => {
+                templatePreviewModal.classList.add('hidden');
+                templatePreviewConfirmBtn.removeEventListener('click', confirm);
+                templatePreviewCancelBtn.removeEventListener('click', cancel);
+                templatePreviewCloseBtn.removeEventListener('click', cancel);
+                resolve(confirmed);
+            };
+            const confirm = () => finish(true);
+            const cancel = () => finish(false);
+            templatePreviewConfirmBtn.addEventListener('click', confirm);
+            templatePreviewCancelBtn.addEventListener('click', cancel);
+            templatePreviewCloseBtn.addEventListener('click', cancel);
+        });
+    }
+
+    async function responseErrorMessage(response) {
+        const responseText = await response.text();
+        try {
+            const errorData = JSON.parse(responseText);
+            return errorData.detail || responseText;
+        } catch {
+            return responseText || `HTTP error! status: ${response.status}`;
+        }
+    }
+
     /**
      * 提交批阅任务
      */
@@ -549,6 +640,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('请先在左侧选择一个要批阅的目录', 'warning');
             return;
         }
+        const gradingDirectory = selectedDirectory;
 
         const minScore = document.getElementById('min-score').value;
         const maxScore = document.getElementById('max-score').value;
@@ -558,21 +650,8 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        resultsContainerEl.classList.remove('hidden');
-        resultsTitleEl.innerHTML = `<i class="fas fa-chart-line"></i> 批阅结果: ${selectedDirectory}`;
-        reportListEl.innerHTML = '';
-        reportLoadingEl.classList.remove('hidden');
-        gradingProgress.classList.remove('hidden');
-        progressFill.style.width = '0%';
-        progressText.textContent = '初始化...';
-
-        submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在批阅...';
-        submitGradingBtn.disabled = true;
-
-        gradingAbortController = new AbortController();
-
         const payload = {
-            directory: selectedDirectory,
+            directory: gradingDirectory,
             add_markings: addMarkingsCheckbox.checked,
             ai_review: aiReviewCheckbox.checked,
             auto_grading: autoGradingCheckbox.checked,
@@ -581,37 +660,82 @@ document.addEventListener('DOMContentLoaded', () => {
             max_score: parseInt(maxScore)
         };
 
-        let progressPollInFlight = false;
-        const refreshGradingProgress = async () => {
-            if (progressPollInFlight) return;
-            progressPollInFlight = true;
-            try {
-                const progressResponse = await apiRequest(
-                    `${API_BASE_URL}/api/annotate/progress?directory=${encodeURIComponent(selectedDirectory)}`
-                );
-                if (!progressResponse || !progressResponse.ok) return;
-
-                const progress = await progressResponse.json();
-                if (progress.status === 'idle') return;
-
-                const total = Number(progress.total) || 0;
-                const completed = Number(progress.completed) || 0;
-                const pending = Number(progress.pending) || 0;
-                progressFill.style.width = total > 0
-                    ? `${Math.min(100, (completed / total) * 100)}%`
-                    : '0%';
-                progressText.textContent =
-                    `已批阅 ${completed} 个，未批阅 ${pending} 个`;
-            } catch (error) {
-                console.warn('获取批阅进度失败:', error);
-            } finally {
-                progressPollInFlight = false;
-            }
-        };
-        const progressPollTimer = window.setInterval(refreshGradingProgress, 1000);
-        refreshGradingProgress();
-
+        let progressPollTimer = null;
+        let gradingStarted = false;
+        submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在匹配模板...';
+        submitGradingBtn.disabled = true;
         try {
+            if (payload.ai_review || payload.auto_grading) {
+                const previewResponse = await apiRequest(
+                    `${API_BASE_URL}/api/annotate/preview`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            directory: gradingDirectory,
+                            selected_model: payload.selected_model,
+                            report_type_overrides:
+                                reportTypeOverridesByDirectory[gradingDirectory] || {}
+                        })
+                    }
+                );
+                if (!previewResponse || !previewResponse.ok) {
+                    throw new Error(
+                        previewResponse
+                            ? await responseErrorMessage(previewResponse)
+                            : '登录状态已失效，请重新登录'
+                    );
+                }
+                const preview = await previewResponse.json();
+                if (!await confirmTemplatePreview(preview)) {
+                    showToast('已取消批阅，未开始处理报告', 'info');
+                    return;
+                }
+                payload.preview_token = preview.preview_token;
+            }
+
+            gradingStarted = true;
+            resultsContainerEl.classList.remove('hidden');
+            resultsTitleEl.innerHTML =
+                `<i class="fas fa-chart-line"></i> 批阅结果: ${escapeHtml(gradingDirectory)}`;
+            reportListEl.innerHTML = '';
+            reportLoadingEl.classList.remove('hidden');
+            gradingProgress.classList.remove('hidden');
+            progressFill.style.width = '0%';
+            progressText.textContent = '初始化...';
+            submitGradingBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 正在批阅...';
+            gradingAbortController = new AbortController();
+
+            let progressPollInFlight = false;
+            const refreshGradingProgress = async () => {
+                if (progressPollInFlight) return;
+                progressPollInFlight = true;
+                try {
+                    const progressResponse = await apiRequest(
+                        `${API_BASE_URL}/api/annotate/progress?directory=${encodeURIComponent(gradingDirectory)}`
+                    );
+                    if (!progressResponse || !progressResponse.ok) return;
+
+                    const progress = await progressResponse.json();
+                    if (progress.status === 'idle') return;
+
+                    const total = Number(progress.total) || 0;
+                    const completed = Number(progress.completed) || 0;
+                    const pending = Number(progress.pending) || 0;
+                    progressFill.style.width = total > 0
+                        ? `${Math.min(100, (completed / total) * 100)}%`
+                        : '0%';
+                    progressText.textContent =
+                        `已批阅 ${completed} 个，未批阅 ${pending} 个`;
+                } catch (error) {
+                    console.warn('获取批阅进度失败:', error);
+                } finally {
+                    progressPollInFlight = false;
+                }
+            };
+            progressPollTimer = window.setInterval(refreshGradingProgress, 1000);
+            refreshGradingProgress();
+
             const response = await apiRequest(`${API_BASE_URL}/api/annotate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -620,8 +744,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             if (!response.ok) {
-                 const errorData = await response.json();
-                throw new Error(errorData.detail || `HTTP error! status: ${response.status}`);
+                throw new Error(await responseErrorMessage(response));
             }
             const result = await response.json();
             
@@ -637,7 +760,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 progressText.textContent = '批阅完成';
             }
             
-            renderReportResults(result.documents);
+            renderReportResults(result.documents, gradingDirectory);
             
             await fetchAndRenderGradedReports();
             await fetchAndRenderStudentReports();
@@ -649,7 +772,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }, 5000);
 
         } catch (error) {
-            if (error.name === 'AbortError') {
+            if (!gradingStarted) {
+                console.error('批阅模板预检失败:', error);
+                showToast('模板预检失败: ' + error.message, 'error');
+            } else if (error.name === 'AbortError') {
                 console.log('批阅已被中止');
                 progressText.textContent = '批阅已中止';
                 reportListEl.innerHTML = `<p style="padding: 1rem; text-align: center; color: #f59e0b;">批阅已中止</p>`;
@@ -661,15 +787,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('批阅失败: ' + error.message, 'error');
             }
         } finally {
-            window.clearInterval(progressPollTimer);
-            reportLoadingEl.classList.add('hidden');
+            if (progressPollTimer !== null) {
+                window.clearInterval(progressPollTimer);
+            }
+            if (gradingStarted) {
+                reportLoadingEl.classList.add('hidden');
+                setTimeout(() => {
+                    gradingProgress.classList.add('hidden');
+                }, 5000);
+            }
             submitGradingBtn.innerHTML = '<i class="fas fa-play"></i> 开始批阅';
             submitGradingBtn.disabled = false;
-            
-            setTimeout(() => {
-                gradingProgress.classList.add('hidden');
-            }, 5000);
-            
             gradingAbortController = null;
         }
     }
@@ -677,7 +805,7 @@ document.addEventListener('DOMContentLoaded', () => {
     /**
      * 渲染报告评估结果
      */
-    function renderReportResults(reports) {
+    function renderReportResults(reports, directoryName = selectedDirectory) {
         reportListEl.innerHTML = '';
         if (!reports || reports.length === 0) {
             reportListEl.innerHTML = '<p style="padding: 1rem; text-align: center; color: #64748b;">目录中没有找到可处理的报告。</p>';
@@ -700,6 +828,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="details">
                     <p><strong>状态:</strong> ${escapeHtml(report.status)}</p>
                     <p><strong>文件类型:</strong> ${escapeHtml(report.type)}</p>
+                    ${report.report_type_name
+                        ? `<p><strong>批阅模板:</strong> ${escapeHtml(report.report_type_name)}</p>`
+                        : ''}
                     <p><strong>文件大小:</strong> ${safeSize.toFixed(2)} KB</p>
                 </div>
                 <div class="comments">
@@ -715,7 +846,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             const viewButton = card.querySelector('.view-report-btn');
             const reportUrl = new URL(
-                `/graded_reports/${encodeURIComponent(selectedDirectory)}/${encodeURIComponent(report.filename)}`,
+                `/graded_reports/${encodeURIComponent(directoryName)}/${encodeURIComponent(report.filename)}`,
                 API_BASE_URL
             );
             viewButton.addEventListener('click', () => {
@@ -858,6 +989,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- 全局事件委托 ---
+    document.body.addEventListener('change', (event) => {
+        const select = event.target.closest('.report-type-select');
+        if (!select) return;
+
+        const directory = select.dataset.reportDirectory;
+        const filename = select.dataset.reportFilename;
+        if (!reportTypeOverridesByDirectory[directory]) {
+            reportTypeOverridesByDirectory[directory] = Object.create(null);
+        }
+        if (select.value === 'auto') {
+            delete reportTypeOverridesByDirectory[directory][filename];
+        } else {
+            reportTypeOverridesByDirectory[directory][filename] = select.value;
+        }
+    });
+
     document.body.addEventListener('click', (event) => {
         const target = event.target;
         const row = target.closest('.tree-row');

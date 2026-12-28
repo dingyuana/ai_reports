@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI实验报告批阅系统</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20261228-2">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -343,9 +343,36 @@
         </div>
     </div>
 
+    <!-- 批阅模板确认弹窗 -->
+    <div id="template-preview-modal" class="modal-overlay hidden">
+        <div class="modal-content large template-preview-dialog">
+            <div class="modal-header">
+                <h2>
+                    <i class="fas fa-clipboard-check"></i>
+                    批阅模板确认
+                </h2>
+                <button id="template-preview-close" class="close-modal" aria-label="取消批阅">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p id="template-preview-note">
+                    请确认每份报告所使用的模板。确认后才会开始批阅；AI 推荐模板会保存到你的批阅标准列表。
+                </p>
+                <div id="template-preview-list" class="template-preview-list"></div>
+            </div>
+            <div class="template-preview-actions">
+                <button id="template-preview-cancel" class="btn btn-secondary">取消</button>
+                <button id="template-preview-confirm" class="btn btn-primary">
+                    确认模板并开始批阅
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast 通知 -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="script.js?v=20261228-4"></script>
+    <script src="script.js?v=20261228-5"></script>
 </body>
 </html>

@@ -5,10 +5,11 @@
 | 序号 | 接口 | 方法 | 描述 | 状态 |
 |------|------|------|------|------|
 | 1 | /api/upload | POST | 上传报告文件 | 已实现 |
-| 2 | /api/annotate | POST | 扫描指定目录下的报告文件 | 已实现 |
-| 3 | /api/download/{filename} | GET | 下载报告文件 | 已实现 |
-| 4 | /api/download/annotated/{filename} | GET | 下载批注版报告 | 已实现 |
-| 5 | /api/reports/ | GET | 获取指定目录下的报告列表 | 已实现 |
+| 2 | /api/annotate/preview | POST | 批阅前匹配或生成模板并预览 | 已实现 |
+| 3 | /api/annotate | POST | 使用已确认的模板批阅报告 | 已实现 |
+| 4 | /api/download/{filename} | GET | 下载报告文件 | 已实现 |
+| 5 | /api/download/annotated/{filename} | GET | 下载批注版报告 | 已实现 |
+| 6 | /api/reports/ | GET | 获取指定目录下的报告列表 | 已实现 |
 
 ## 接口列表
 
@@ -25,13 +26,51 @@
   }
   ```
 
-### 2. 扫描指定目录下的报告文件
+### 2. 批阅前匹配或生成模板
+- **URL**: `/api/annotate/preview`
+- **方法**: `POST`
+- **请求体**:
+  ```json
+  {
+    "directory": "待批阅目录",
+    "selected_model": "thudm/glm-z1-9b-0414",
+    "report_type_overrides": {
+      "report.pdf": "requirements_analysis"
+    }
+  }
+  ```
+- **说明**:
+  1. 系统根据文件名和报告内容匹配 `prompt.md` 中的内置模板。
+  2. 左侧文件列表可为单个报告手动指定内置类型或当前自定义标准；未指定时自动匹配。
+  3. 无法匹配时，系统使用所选模型生成推荐模板。
+  4. 此接口只预检，不开始批阅；用户确认后再调用 `/api/annotate`。
+- **响应**包含一次性 `preview_token` 和每份报告匹配到的模板内容：
+  ```json
+  {
+    "preview_token": "一次性确认令牌",
+    "documents": [
+      {
+        "filename": "report.pdf",
+        "report_type_name": "需求分析书",
+        "template_source": "builtin",
+        "criteria": "..."
+      }
+    ]
+  }
+  ```
+
+### 3. 使用已确认的模板批阅报告
 - **URL**: `/api/annotate`
 - **方法**: `POST`
 - **请求体**:
   ```json
   {
-    "directory": "内蒙古民族大学-电子-22级-6班-嵌入图形界面开发-嵌入式图形界面开发实验一"
+    "directory": "待批阅目录",
+    "add_markings": false,
+    "ai_review": true,
+    "auto_grading": true,
+    "selected_model": "thudm/glm-z1-9b-0414",
+    "preview_token": "上一步返回的一次性确认令牌"
   }
   ```
 - **响应**:
@@ -71,10 +110,12 @@
   4. 所有不合格的报告将被导出为CSV文件，包含用户名、状态和文件名
   5. `failed_count`表示不合格或最终处理失败的报告数量
   6. `csv_file`表示综合评分CSV文件的路径；生成失败时为null
-  7. AI评估失败的报告会在首轮全部完成后自动重试，最多额外重试3次；每份报告最终结果仅保留最后一次尝试
-  8. `progress`包含总数、已完成数、未完成数（`pending`）和任务状态；重试中的报告保持为未完成
+  7. 必须提交预检返回的 `preview_token`；过期或已使用时须重新预检确认
+  8. 用户确认后，AI 生成的推荐标准会保存到其批阅标准列表
+  9. AI评估失败的报告会在首轮全部完成后自动重试，最多额外重试3次；每份报告最终结果仅保留最后一次尝试
+  10. `progress`包含总数、已完成数、未完成数（`pending`）和任务状态；重试中的报告保持为未完成
 
-### 3. 获取指定目录下的报告列表
+### 4. 获取指定目录下的报告列表
 - **URL**: `/reports/`
 - **方法**: `GET`
 - **查询参数**:

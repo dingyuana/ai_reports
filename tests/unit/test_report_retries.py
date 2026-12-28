@@ -2,6 +2,7 @@ import csv
 import contextlib
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -100,6 +101,23 @@ class ReportRetriesTests(unittest.IsolatedAsyncioTestCase):
             async def no_wait(_delay):
                 return None
 
+            preview_token = "retry-test-preview"
+            preview_templates = {
+                filename: {
+                    "report_type": "experiment_report",
+                    "report_type_name": "实验/实训报告",
+                    "criteria": "测试模板内容",
+                    "template_source": "builtin",
+                }
+                for filename, _ in files
+            }
+            preview_templates["good.pdf"] = {
+                "report_type": "generated",
+                "report_type_name": "AI 推荐模板",
+                "criteria": "AI生成的推荐模板内容",
+                "template_source": "generated",
+                "generated_template_name": "AI推荐模板 - good",
+            }
             with contextlib.chdir(root):
                 with (
                     patch.object(api_server, "GRADED_DIR", str(root / "graded")),
@@ -108,6 +126,25 @@ class ReportRetriesTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(
                         api_server, "process_single_file", side_effect=process_file
                     ),
+                    patch.object(
+                        api_server,
+                        "grading_previews",
+                        {
+                            preview_token: {
+                                "user_id": 7,
+                                "directory": "class-a",
+                                "created_at": time.time(),
+                                "templates": preview_templates,
+                                "files": dict(files),
+                            }
+                        },
+                    ),
+                    patch.object(
+                        api_server.config_manager, "get_all_criteria", return_value=[]
+                    ),
+                    patch.object(
+                        api_server.config_manager, "create_criteria", return_value=17
+                    ) as save_generated_template,
                     patch.object(api_server.log_manager, "log_grading_start"),
                     patch.object(api_server.asyncio, "sleep", side_effect=no_wait),
                 ):
@@ -118,9 +155,17 @@ class ReportRetriesTests(unittest.IsolatedAsyncioTestCase):
                             add_markings=False,
                             ai_review=True,
                             auto_grading=True,
+                            preview_token=preview_token,
                         ),
                         {"id": 7, "username": "tester"},
                     )
+            save_generated_template.assert_called_once_with(
+                user_id=7,
+                name="AI推荐模板 - good",
+                criteria="AI生成的推荐模板内容",
+                min_score=60,
+                max_score=95,
+            )
 
             self.assertEqual(attempts, {
                 "good.pdf": 1,
