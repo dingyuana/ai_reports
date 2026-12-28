@@ -123,6 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fileInput = document.getElementById('file-input');
     const uploadDirBtn = document.getElementById('upload-dir-btn');
     const dirInput = document.getElementById('dir-input');
+    const deleteAllOriginalBtn = document.getElementById('delete-all-original-btn');
     
     // 中间面板元素
     const criteriaFormEl = document.getElementById('criteria-form');
@@ -736,6 +737,41 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /**
+     * 删除当前用户的全部原始报告
+     */
+    async function deleteAllOriginalReports() {
+        if (!confirm('确定要删除全部原始报告吗？此操作不可撤销。')) {
+            return;
+        }
+
+        const originalHtml = deleteAllOriginalBtn.innerHTML;
+        deleteAllOriginalBtn.disabled = true;
+        deleteAllOriginalBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 删除中';
+
+        try {
+            const response = await apiRequest(`${API_BASE_URL}/api/reports`, {
+                method: 'DELETE'
+            });
+
+            if (!response || !response.ok) {
+                const errorData = response ? await response.json() : {};
+                throw new Error(errorData.detail || '删除失败');
+            }
+
+            const data = await response.json();
+            selectedDirectory = null;
+            await fetchAndRenderStudentReports();
+            showToast(data.message || '全部原始报告已删除', 'success');
+        } catch (error) {
+            console.error('删除全部原始报告失败:', error);
+            showToast('删除失败: ' + error.message, 'error');
+        } finally {
+            deleteAllOriginalBtn.disabled = false;
+            deleteAllOriginalBtn.innerHTML = originalHtml;
+        }
+    }
+
+    /**
      * 删除已批阅报告目录
      */
     async function deleteGradedDirectory(directoryName) {
@@ -765,6 +801,15 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.addEventListener('click', (event) => {
         const target = event.target;
         const row = target.closest('.tree-row');
+
+        // 全部删除原始报告（放在委托入口，避免不同加载时序导致监听未绑定）
+        const deleteAllBtn = target.closest('#delete-all-original-btn');
+        if (deleteAllBtn) {
+            event.preventDefault();
+            event.stopPropagation();
+            deleteAllOriginalReports();
+            return;
+        }
 
         // 关闭结果弹窗
         if (target.classList.contains('close-modal')) {

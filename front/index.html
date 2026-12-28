@@ -82,14 +82,20 @@
                         <i class="fas fa-file-upload"></i>
                         <h2>待批阅报告</h2>
                     </div>
-                    <button id="upload-btn" class="btn btn-primary btn-sm upload-btn">
-                        <i class="fas fa-upload"></i>
-                        上传
-                    </button>
-                    <button id="upload-dir-btn" class="btn btn-secondary btn-sm upload-btn" title="选择整个文件夹上传，保留内部目录结构">
-                        <i class="fas fa-folder-open"></i>
-                        上传文件夹
-                    </button>
+                        <div class="panel-header-actions">
+                            <button id="delete-all-original-btn" class="btn btn-danger btn-sm" title="删除当前用户的全部原始报告">
+                                <i class="fas fa-trash-can"></i>
+                                全部删除
+                            </button>
+                            <button id="upload-btn" class="btn btn-primary btn-sm upload-btn">
+                                <i class="fas fa-upload"></i>
+                                上传
+                            </button>
+                            <button id="upload-dir-btn" class="btn btn-secondary btn-sm upload-btn" title="选择整个文件夹上传，保留内部目录结构">
+                                <i class="fas fa-folder-open"></i>
+                                上传文件夹
+                            </button>
+                        </div>
                     <input type="file" id="file-input" accept=".pdf,.doc,.docx,.zip,.7z,.rar" multiple hidden>
                     <input type="file" id="dir-input" webkitdirectory hidden>
                 </div>
@@ -340,6 +346,6 @@
     <!-- Toast 通知 -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="script.js"></script>
+    <script src="script.js?v=20261228-1"></script>
 </body>
 </html>

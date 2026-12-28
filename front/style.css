@@ -407,6 +407,12 @@ body {
     color: var(--primary-color);
 }
 
+.panel-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
 /* === 目录树 === */
 .directory-tree {
     flex: 1;

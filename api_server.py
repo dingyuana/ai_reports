@@ -2260,6 +2260,31 @@ async def grade_single_report(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.delete("/api/reports")
+async def delete_all_report_directories(
+    current_user: Dict[str, Any] = Depends(get_regular_user),
+):
+    """删除当前用户的全部原始报告。"""
+    user_id = current_user["id"]
+    root_path = os.path.abspath(os.path.join("student_reports", str(user_id)))
+    if not os.path.isdir(root_path):
+        return {"message": "全部原始报告已删除", "deleted": 0}
+
+    deleted = 0
+    try:
+        with os.scandir(root_path) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                    deleted += 1
+                elif entry.is_file(follow_symlinks=False) or entry.is_symlink():
+                    os.unlink(entry.path)
+                    deleted += 1
+        return {"message": "全部原始报告已删除", "deleted": deleted}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"删除全部原始报告失败: {str(e)}")
+
+
 @app.delete("/api/reports/{directory_name}")
 async def delete_report_directory(
     directory_name: str, current_user: Dict[str, Any] = Depends(get_regular_user)
